@@ -1,0 +1,9 @@
+.gradle/
+.idea/
+build/
+app/build/
+local.properties
+*.iml
+private.pem
+THE-AKIMIDY-tunedbanner_FAST3.sh
+akimidy-seller.py
