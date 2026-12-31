@@ -88,14 +88,15 @@ class TunnelSupervisor(
                     bringUp("engine stopped"); fails = 0; firstCheck = true
                     continue
                 }
-                if (SocksHealth.check(SOCKS_PORT, HEALTH_HOST, HEALTH_PATH, HEALTH_TIMEOUT_MS)) {
+                val problem = SocksHealth.check(SOCKS_PORT, HEALTH_HOST, HEALTH_PATH, HEALTH_TIMEOUT_MS)
+                if (problem == null) {
                     if (fails > 0) VpnStatus.log("Connection healthy again")
                     fails = 0
                     prefs.edit().putInt("last_good_idx", resolverIdx).apply()
                     publish("Connected")
                 } else {
                     fails++
-                    VpnStatus.log("Health check failed ($fails/$FAIL_LIMIT)")
+                    VpnStatus.log("Health check failed ($fails/$FAIL_LIMIT): $problem")
                     publish("Unstable ($fails/$FAIL_LIMIT)")
                     if (fails >= FAIL_LIMIT) {
                         resolverIdx = (resolverIdx + 1) % resolverCount()
@@ -126,7 +127,9 @@ class TunnelSupervisor(
         publish("Connecting")
         VpnStatus.log("Starting tunnel via ${currentResolver()} ($reason)")
         engines.stopAll()
-        engines.startDnstt(engines.dnsttArgs(account, currentResolver(), pubkeyFile, DNSTT_PORT))
+        val dnsttArgs = engines.dnsttArgs(account, currentResolver(), pubkeyFile, DNSTT_PORT)
+        VpnStatus.log("dnstt-client " + dnsttArgs.drop(1).joinToString(" "))
+        engines.startDnstt(dnsttArgs)
         if (!engines.waitPort(DNSTT_PORT, 8_000)) VpnStatus.log("Tunnel port did not open in time")
         engines.startXray(xrayFile)
         if (!engines.waitPort(SOCKS_PORT, 8_000)) VpnStatus.log("Proxy port did not open in time")

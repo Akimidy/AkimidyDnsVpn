@@ -20,7 +20,8 @@ class TunBridge(private val context: Context) {
                 "socks5:\n  port: $socksPort\n  address: 127.0.0.1\n  udp: 'udp'\n"
         )
         try {
-            TProxyService.TProxyStartService(cfg.absolutePath, tunFd)
+            val result = TProxyService.TProxyStartService(cfg.absolutePath, tunFd)
+            VpnStatus.log("tun2socks started: $result")
             started = true
         } catch (t: Throwable) {
             throw EngineMissingException(

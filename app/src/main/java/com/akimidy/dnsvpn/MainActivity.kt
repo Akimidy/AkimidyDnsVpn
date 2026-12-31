@@ -85,7 +85,7 @@ class MainActivity : Activity() {
         dnsModeSpinner = spinner(root, "DNS transport", dnsModes)
         dohField = edit(root, "DoH URL (only if DoH)", "https://dns.google/dns-query")
         dotField = edit(root, "DoT host:port (only if DoT)", "dns.google:853")
-        muxCheck = CheckBox(this).apply { text = "Enable Xray mux"; isChecked = true }
+        muxCheck = CheckBox(this).apply { text = "Enable Xray mux"; isChecked = false }
         root.addView(muxCheck)
 
         val save = Button(this).apply { text = "Save account" }
