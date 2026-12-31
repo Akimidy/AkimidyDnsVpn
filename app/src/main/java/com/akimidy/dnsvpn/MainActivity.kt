@@ -1,3 +1,4 @@
+sed -n '1,260p' app/src/main/java/com/akimidy/dnsvpn/MainActivity.kt
 package com.akimidy.dnsvpn
 
 import android.Manifest
@@ -74,7 +75,7 @@ class MainActivity : Activity() {
         paste.setOnClickListener { importFromClipboard() }
 
         nameField = edit(root, "Account name", "My account")
-        domainField = edit(root, "DNSTT domain", "", "ns1.example.com")
+        domainField = edit(root, "Server address (DNSTT domain)", "", "tunnel.yourdomain.com")
         pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
         protocolSpinner = spinner(root, "Protocol", protocols)
         idField = edit(root, "UUID or Trojan password", "", "account UUID")
