@@ -20,6 +20,8 @@ data class VpnAccount(
     val muxEnabled: Boolean = true
 ) {
     fun validate(): String? {
+        if (serverAddress.isBlank()) return "Set the DNSTT server's forwarding target address."
+        if (serverPort !in 1..65535) return "DNSTT forwarding target port must be between 1 and 65535."
         if (domain.isBlank() || domain.contains("[")) return "Set your actual DNS tunnel domain."
         if (pubkey.isBlank() || pubkey.contains("[")) return "Set your actual DNSTT public key."
         if (id.isBlank() || id.contains("[")) return "Set the VLESS/VMess UUID or Trojan password."

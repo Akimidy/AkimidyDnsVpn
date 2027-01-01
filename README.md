@@ -1,11 +1,15 @@
 # Akimidy DNS VPN  (V2Ray over a DNSTT tunnel)
 
-Status: the code is complete in structure but **has never been compiled or run**. Expect to fix a few small errors on the first build.
+The APK builds in GitHub Actions, but the tunnel still needs to be tested on a real phone and against a configured DNSTT/V2Ray server.
 
 ## How it works
 phone traffic -> VPN interface -> tun2socks (hev-socks5-tunnel, inside the app) -> Xray SOCKS (127.0.0.1:10808)
 -> Xray outbound (VLESS/VMess/Trojan over plain WebSocket) -> dnstt-client on 127.0.0.1:7000 -> DNS resolver -> your server.
 Your server's multiplexer sends the WebSocket paths /vless, /vmess, /trojan to V2Ray.
+The app's DNSTT forwarding target address/port fields describe the TCP destination
+configured on your DNSTT server (often a local V2Ray multiplexer). They do not change
+the local DNSTT bridge; configure the server to forward to the same address and port
+entered in the app.
 
 ## What the app does
 - Starts dnstt-client and Xray as child processes (they are shipped as libdnstt.so and libxray.so and launched from the app's native library folder).
@@ -28,7 +32,7 @@ If a step fails, open it, copy the error, and send it to me or to the assistant 
 Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so (all arm64-v8a) into app/src/main/jniLibs/arm64-v8a/, run tools/gen_tproxy_binding.py against the library source, then build with Android Studio.
 
 ## Account format (paste it with the "Paste account JSON" button)
-{"name":"My account","domain":"ns1.example.com","pubkey":"HEX FROM /etc/dnstt/server.pub","resolvers":["8.8.8.8:53","1.1.1.1:53"],
+{"name":"My account","domain":"ns1.example.com","pubkey":"HEX FROM /etc/dnstt/server.pub","serverAddress":"127.0.0.1","serverPort":80,"resolvers":["8.8.8.8:53","1.1.1.1:53"],
  "protocol":"vless","id":"UUID","path":"/vless","host":""}
 
 ## Test plan (on a phone)
@@ -39,7 +43,7 @@ Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so (all arm64-v8a) into app
 5. Run a speed test through the tunnel and compare resolvers.
 
 ## Known limits / not done yet
-- Never compiled or tested. The three native pieces (dnstt-client, Xray, tun2socks) are built by CI from the newest upstream sources; a version change can break a build.
+- Not yet verified end-to-end on a phone. The three native pieces (dnstt-client, Xray, tun2socks) are built by CI from upstream sources; a version change can break a build.
 - arm64 only (almost all modern phones). 32-bit phones need extra builds.
 - DoH/DoT work only with endpoints written as IP addresses or if the Android build resolves hostnames; the plain UDP resolver list is the tested path in design.
 - One account at a time, no QR import, no per-app routing list (only the app itself is excluded).

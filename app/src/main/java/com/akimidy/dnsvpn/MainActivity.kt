@@ -13,7 +13,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.view.View
 import android.view.ViewGroup
+import android.view.Gravity
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -29,6 +34,9 @@ import com.akimidy.dnsvpn.vpn.VpnStatus
 import com.akimidy.dnsvpn.vpn.VpnTunnelService
 
 class MainActivity : Activity() {
+    private val backgroundColor = Color.rgb(7, 15, 29)
+    private val cardColor = Color.rgb(17, 31, 49)
+    private val accentColor = Color.rgb(87, 220, 191)
     private val protocols = listOf("vless", "vmess", "trojan")
     private val paths = listOf("/vless", "/vmess", "/trojan")
     private val dnsModes = listOf("udp", "doh", "dot")
@@ -53,7 +61,9 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             val st = VpnStatus.state
-            status.text = if (VpnStatus.resolver.isBlank()) st else "$st\nResolver: ${VpnStatus.resolver}"
+            status.text = if (VpnStatus.resolver.isBlank()) st else "$st  ·  ${VpnStatus.resolver}"
+            logView.text = VpnStatus.logText().lineSequence().takeLast(5)
+                .joinToString("\n").ifBlank { "Waiting for connection activity…" }
             ui.postDelayed(this, 1000)
         }
     }
@@ -62,76 +72,120 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 24, 28, 24)
+            setPadding(dp(20), dp(24), dp(20), dp(36))
+            background = shape(backgroundColor, 0)
         }
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(root)
         setContentView(scroll)
 
-        root.addView(TextView(this).apply { text = "Akimidy DNS VPN"; textSize = 26f })
-        status = TextView(this).apply { text = VpnStatus.state; textSize = 16f }
-        root.addView(status)
-        logView = TextView(this).apply { text = "Log"; textSize = 12f }
-        root.addView(logView)
+        root.addView(label("SECURE TUNNEL  /  V2RAY OVER DNS", 12f, accentColor).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+        root.addView(label("Akimidy VPN", 30f, Color.WHITE).apply {
+            setPadding(0, 0, 0, dp(4))
+        })
+        root.addView(label("Route device traffic through VLESS, VMess, or Trojan over your DNS tunnel.",
+            14f, Color.rgb(169, 184, 203)).apply {
+            setPadding(0, 0, 0, dp(18))
+        })
 
-        val paste = Button(this).apply { text = "Paste account JSON from clipboard" }
-        root.addView(paste)
+        val connectionCard = section("CONNECTION", "Whole-device VPN · this app is excluded")
+        status = label(VpnStatus.state, 20f, Color.WHITE)
+        connectionCard.addView(status)
+        root.addView(connectionCard, cardParams())
+
+        val logCard = section("LIVE LOG", "Latest tunnel and health-check events")
+        logView = label("Waiting for connection activity…", 12f, Color.rgb(190, 207, 224)).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        logCard.addView(logView)
+        root.addView(logCard, cardParams())
+
+        val accountCard = section("ACCOUNT", "Name and DNS tunnel identity")
+        nameField = edit(accountCard, "Account name", "My account")
+        domainField = edit(accountCard, "DNSTT tunnel domain", "", "tunnel.yourdomain.com")
+        pubkeyField = edit(accountCard, "DNSTT public key (hex)", "", "Text from /etc/dnstt/server.pub")
+        root.addView(accountCard, cardParams())
+
+        val endpointCard = section("DNSTT FORWARDING TARGET", "Must match the TCP destination configured on your DNSTT server.")
+        serverAddressField = edit(endpointCard, "Target address", "127.0.0.1", "V2Ray listener, mux, or IP")
+        serverPortField = edit(endpointCard, "Target port", "80", "For example: 443", InputType.TYPE_CLASS_NUMBER)
+        root.addView(endpointCard, cardParams())
+
+        val protocolCard = section("PROTOCOL", "Credentials and WebSocket routing")
+        protocolSpinner = spinner(protocolCard, "Protocol", protocols)
+        idField = edit(protocolCard, "UUID or Trojan password", "", "Account credential")
+        pathSpinner = spinner(protocolCard, "WebSocket path (must match server)", paths)
+        hostField = edit(protocolCard, "WebSocket Host header (optional)", "", "Defaults to the tunnel domain")
+        root.addView(protocolCard, cardParams())
+
+        val dnsCard = section("DNS TRANSPORT", "Choose how DNSTT reaches your server")
+        resolversField = edit(dnsCard, "UDP resolvers (comma-separated)", "8.8.8.8:53, 1.1.1.1:53, 9.9.9.9:53")
+        dnsModeSpinner = spinner(dnsCard, "DNS transport", dnsModes)
+        dohField = edit(dnsCard, "DoH URL (only for DoH)", "https://dns.google/dns-query")
+        dotField = edit(dnsCard, "DoT host:port (only for DoT)", "dns.google:853")
+        root.addView(dnsCard, cardParams())
+
+        val advancedCard = section("ADVANCED", "Optional Xray transport setting")
+        muxCheck = CheckBox(this).apply {
+            text = "Enable Xray mux"
+            setTextColor(Color.WHITE)
+            isChecked = false
+            buttonTintList = android.content.res.ColorStateList.valueOf(accentColor)
+        }
+        advancedCard.addView(muxCheck)
+        root.addView(advancedCard, cardParams())
+
+        val paste = actionButton("Paste account JSON", accentColor)
+        root.addView(paste, buttonParams())
         paste.setOnClickListener { importFromClipboard() }
 
-        nameField = edit(root, "Account name", "My account")
-        domainField = edit(root, "Server address (DNSTT domain)", "", "tunnel.yourdomain.com")
-        
-        serverAddressField = edit(root, "Server Address", "127.0.0.1", "127.0.0.1")
-        serverPortField = edit(root, "Server Port", "80", "80")
-        pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
-        protocolSpinner = spinner(root, "Protocol", protocols)
-        idField = edit(root, "UUID or Trojan password", "", "account UUID")
-        pathSpinner = spinner(root, "WebSocket path (must match the protocol)", paths)
-        hostField = edit(root, "WebSocket Host header (optional)", "")
-        resolversField = edit(root, "UDP resolvers (comma-separated)", "8.8.8.8:53, 1.1.1.1:53, 9.9.9.9:53")
-        dnsModeSpinner = spinner(root, "DNS transport", dnsModes)
-        dohField = edit(root, "DoH URL (only if DoH)", "https://dns.google/dns-query")
-        dotField = edit(root, "DoT host:port (only if DoT)", "dns.google:853")
-        muxCheck = CheckBox(this).apply { text = "Enable Xray mux"; isChecked = false }
-        root.addView(muxCheck)
-
-        val save = Button(this).apply { text = "Save account" }
-        root.addView(save)
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val save = actionButton("Save account", Color.rgb(40, 61, 83))
+        controls.addView(save, rowButtonParams())
         save.setOnClickListener {
             val account = readAccount()
             val error = account.validate()
-            if (error != null) { status.text = error; return@setOnClickListener }
+            if (error != null) { showError(error); return@setOnClickListener }
             AccountStore(this).save(account)
             Toast.makeText(this, "Account saved", Toast.LENGTH_SHORT).show()
         }
 
-        val start = Button(this).apply { text = "Connect" }
-        root.addView(start)
+        val start = actionButton("Connect", accentColor, Color.rgb(6, 28, 30))
+        controls.addView(start, rowButtonParams())
         start.setOnClickListener {
             val account = readAccount()
             val error = account.validate()
-            if (error != null) { status.text = error; return@setOnClickListener }
+            if (error != null) { showError(error); return@setOnClickListener }
             AccountStore(this).save(account)
             val prepare = VpnService.prepare(this)
             if (prepare != null) startActivityForResult(prepare, 1001) else startVpn(account)
         }
+        root.addView(controls, buttonParams())
 
-        val stop = Button(this).apply { text = "Disconnect" }
-        root.addView(stop)
+        val stop = actionButton("Disconnect", Color.rgb(63, 39, 51))
+        root.addView(stop, buttonParams())
         stop.setOnClickListener {
             startService(Intent(this, VpnTunnelService::class.java).setAction(VpnTunnelService.ACTION_STOP))
         }
 
-        val battery = Button(this).apply { text = "Battery settings (allow background use)" }
-        root.addView(battery)
+        val utilityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val battery = actionButton("Battery settings", Color.rgb(40, 61, 83))
+        utilityRow.addView(battery, rowButtonParams())
         battery.setOnClickListener {
             try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             catch (ignored: Exception) { Toast.makeText(this, "Open battery settings manually", Toast.LENGTH_LONG).show() }
         }
 
-        val logButton = Button(this).apply { text = "Show log" }
-        root.addView(logButton)
+        val logButton = actionButton("Full log", Color.rgb(40, 61, 83))
+        utilityRow.addView(logButton, rowButtonParams())
         logButton.setOnClickListener { showLog() }
+        root.addView(utilityRow, buttonParams())
 
         AccountStore(this).load()?.let { fill(it) }
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -152,6 +206,7 @@ class MainActivity : Activity() {
 
     private fun fill(a: VpnAccount) {
         nameField.setText(a.name); domainField.setText(a.domain); pubkeyField.setText(a.pubkey)
+        serverAddressField.setText(a.serverAddress); serverPortField.setText(a.serverPort.toString())
         idField.setText(a.id); hostField.setText(a.host)
         resolversField.setText(a.resolvers.joinToString(", "))
         dohField.setText(a.dohUrl); dotField.setText(a.dotHost); muxCheck.isChecked = a.muxEnabled
@@ -177,11 +232,18 @@ class MainActivity : Activity() {
         val view = TextView(this).apply {
             text = VpnStatus.logText().ifBlank { "No log yet." }
             textSize = 11f
-            setPadding(24, 16, 24, 16)
+            setTextColor(Color.rgb(17, 31, 49))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setTextIsSelectable(true)
         }
         val box = ScrollView(this).apply { addView(view) }
-        AlertDialog.Builder(this)
+        val logRefresh = object : Runnable {
+            override fun run() {
+                view.text = VpnStatus.logText().ifBlank { "No log yet." }
+                ui.postDelayed(this, 1000)
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Log")
             .setView(box)
             .setPositiveButton("Copy") { _, _ ->
@@ -190,14 +252,22 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        dialog.setOnDismissListener { ui.removeCallbacks(logRefresh) }
+        dialog.show()
+        ui.post(logRefresh)
+    }
+
+    private fun showError(message: String) {
+        VpnStatus.log(message)
+        VpnStatus.set(message, "")
     }
 
     private fun readAccount() = VpnAccount(
         name = nameField.text.toString().trim().ifBlank { "My account" },
-                serverAddress = serverAddressField.text.toString().trim().ifBlank { "127.0.0.1" },
-        serverPort = serverPortField.text.toString().trim().toIntOrNull() ?: 80,
-domain = domainField.text.toString().trim(),
+        serverAddress = serverAddressField.text.toString().trim(),
+        serverPort = serverPortField.text.toString().trim().toIntOrNull() ?: -1,
+        domain = domainField.text.toString().trim(),
         pubkey = pubkeyField.text.toString().trim(),
         resolvers = resolversField.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() },
         protocol = protocolSpinner.selectedItem.toString(),
@@ -215,6 +285,7 @@ domain = domainField.text.toString().trim(),
             .setAction(VpnTunnelService.ACTION_START)
             .putExtra(VpnTunnelService.EXTRA_ACCOUNT_JSON, account.toJson().toString())
         startForegroundService(intent)
+        VpnStatus.set("Starting...", "")
         status.text = "Starting..."
     }
 
@@ -223,27 +294,120 @@ domain = domainField.text.toString().trim(),
         if (requestCode == 1001 && resultCode == RESULT_OK) {
             AccountStore(this).load()?.let { startVpn(it) }
         } else if (requestCode == 1001) {
-            status.text = "VPN permission was not granted."
+            showError("VPN permission was not granted.")
         }
     }
 
-    private fun edit(root: LinearLayout, label: String, value: String, hint: String = ""): EditText {
-        root.addView(TextView(this).apply { text = label; textSize = 14f })
+    private fun edit(
+        root: LinearLayout,
+        label: String,
+        value: String,
+        hint: String = "",
+        inputType: Int = InputType.TYPE_CLASS_TEXT
+    ): EditText {
+        root.addView(label(label, 13f, Color.rgb(195, 209, 224)).apply {
+            setPadding(0, dp(10), 0, dp(3))
+        })
         val field = EditText(this).apply {
             setText(value)
             this.hint = hint
+            this.inputType = inputType
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(126, 145, 167))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             minLines = 1
-            maxLines = 3
+            maxLines = if (inputType == InputType.TYPE_CLASS_TEXT) 3 else 1
+            background = shape(Color.rgb(10, 21, 36), dp(12), Color.rgb(47, 68, 91))
         }
-        root.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(field, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(4) })
         return field
     }
 
     private fun spinner(root: LinearLayout, label: String, values: List<String>): Spinner {
-        root.addView(TextView(this).apply { text = label; textSize = 14f })
-        val s = Spinner(this)
-        s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, values)
-        root.addView(s)
+        root.addView(label(label, 13f, Color.rgb(195, 209, 224)).apply {
+            setPadding(0, dp(10), 0, dp(3))
+        })
+        val s = Spinner(this).apply {
+            background = shape(Color.rgb(10, 21, 36), dp(12), Color.rgb(47, 68, 91))
+            setPadding(dp(8), 0, dp(8), 0)
+            adapter = object : ArrayAdapter<String>(
+                this@MainActivity, android.R.layout.simple_spinner_item, values
+            ) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE)
+                        textSize = 15f
+                    }
+
+                override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.rgb(17, 31, 49))
+                    }
+            }.apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        root.addView(s, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { bottomMargin = dp(4) })
         return s
     }
+
+    private fun section(title: String, subtitle: String): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = shape(cardColor, dp(18))
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            addView(label(title, 12f, accentColor).apply {
+                letterSpacing = 0.08f
+            })
+            addView(label(subtitle, 13f, Color.rgb(155, 174, 196)).apply {
+                setPadding(0, dp(4), 0, dp(8))
+            })
+        }
+
+    private fun label(text: String, size: Float, color: Int) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        includeFontPadding = false
+    }
+
+    private fun actionButton(text: String, color: Int, textColor: Int = Color.WHITE) =
+        Button(this).apply {
+            this.text = text
+            this.textSize = 13f
+            isAllCaps = false
+            setTextColor(textColor)
+            background = shape(color, dp(14))
+            minHeight = dp(48)
+            stateListAnimator = null
+        }
+
+    private fun shape(color: Int, radius: Int, stroke: Int? = null) =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            stroke?.let { setStroke(dp(1), it) }
+        }
+
+    private fun cardParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = dp(12) }
+
+    private fun buttonParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(5); bottomMargin = dp(5) }
+
+    private fun rowButtonParams() = LinearLayout.LayoutParams(
+        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+    ).apply { marginEnd = dp(6) }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

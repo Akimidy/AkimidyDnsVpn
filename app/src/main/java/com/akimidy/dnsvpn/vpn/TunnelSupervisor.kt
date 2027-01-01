@@ -126,6 +126,9 @@ class TunnelSupervisor(
         }
         publish("Connecting")
         VpnStatus.log("Starting tunnel via ${currentResolver()} ($reason)")
+        VpnStatus.log(
+            "Expected server-side DNSTT forwarding target: ${account.serverAddress}:${account.serverPort}"
+        )
         engines.stopAll()
         val dnsttArgs = engines.dnsttArgs(account, currentResolver(), pubkeyFile, DNSTT_PORT)
         VpnStatus.log("dnstt-client " + dnsttArgs.drop(1).joinToString(" "))
