@@ -46,9 +46,9 @@ data class VpnAccount(
             val arr = o.optJSONArray("resolvers") ?: JSONArray()
             val resolvers = (0 until arr.length()).map { arr.getString(it) }
             return VpnAccount(
-                            serverAddress = json.optString("serverAddress", "127.0.0.1"),
-            serverPort = json.optInt("serverPort", 80),
-name = o.optString("name", "My account"),
+                serverAddress = o.optString("serverAddress", "127.0.0.1"),
+                serverPort = o.optInt("serverPort", 80),
+                name = o.optString("name", "My account"),
                 domain = o.optString("domain"),
                 pubkey = o.optString("pubkey"),
                 resolvers = resolvers.ifEmpty { listOf("8.8.8.8:53", "1.1.1.1:53", "9.9.9.9:53") },

@@ -1,4 +1,3 @@
-sed -n '1,260p' app/src/main/java/com/akimidy/dnsvpn/MainActivity.kt
 package com.akimidy.dnsvpn
 
 import android.Manifest
