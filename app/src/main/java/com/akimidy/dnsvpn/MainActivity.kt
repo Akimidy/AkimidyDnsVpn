@@ -83,7 +83,8 @@ class MainActivity : Activity() {
         domainField = edit(root, "Server address (DNSTT domain)", "", "tunnel.yourdomain.com")
         
         serverAddressField = edit(root, "Server Address", "127.0.0.1", "127.0.0.1")
-        serverPortField = edit(root, "Server Port", "80", "80")pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
+        serverPortField = edit(root, "Server Port", "80", "80")
+        pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
         protocolSpinner = spinner(root, "Protocol", protocols)
         idField = edit(root, "UUID or Trojan password", "", "account UUID")
         pathSpinner = spinner(root, "WebSocket path (must match the protocol)", paths)
