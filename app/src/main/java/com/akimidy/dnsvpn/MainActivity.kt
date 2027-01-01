@@ -62,7 +62,7 @@ class MainActivity : Activity() {
         override fun run() {
             val st = VpnStatus.state
             status.text = if (VpnStatus.resolver.isBlank()) st else "$st  ·  ${VpnStatus.resolver}"
-            logView.text = VpnStatus.logText().lineSequence().takeLast(5)
+            logView.text = VpnStatus.logText().lineSequence().toList().takeLast(5)
                 .joinToString("\n").ifBlank { "Waiting for connection activity…" }
             ui.postDelayed(this, 1000)
         }
