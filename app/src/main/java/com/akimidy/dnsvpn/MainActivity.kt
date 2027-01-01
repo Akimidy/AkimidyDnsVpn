@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var dotField: EditText
     private lateinit var muxCheck: CheckBox
     private lateinit var status: TextView
+    private lateinit var logView: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
@@ -71,6 +72,8 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply { text = "Akimidy DNS VPN"; textSize = 26f })
         status = TextView(this).apply { text = VpnStatus.state; textSize = 16f }
         root.addView(status)
+        logView = TextView(this).apply { text = "Log"; textSize = 12f }
+        root.addView(logView)
 
         val paste = Button(this).apply { text = "Paste account JSON from clipboard" }
         root.addView(paste)
