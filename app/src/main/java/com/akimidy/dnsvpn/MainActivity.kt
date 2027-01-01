@@ -36,6 +36,8 @@ class MainActivity : Activity() {
 
     private lateinit var nameField: EditText
     private lateinit var domainField: EditText
+    private lateinit var serverAddressField: EditText
+    private lateinit var serverPortField: EditText
     private lateinit var pubkeyField: EditText
     private lateinit var protocolSpinner: Spinner
     private lateinit var idField: EditText
@@ -76,7 +78,9 @@ class MainActivity : Activity() {
 
         nameField = edit(root, "Account name", "My account")
         domainField = edit(root, "Server address (DNSTT domain)", "", "tunnel.yourdomain.com")
-        pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
+        
+        serverAddressField = edit(root, "Server Address", "127.0.0.1", "127.0.0.1")
+        serverPortField = edit(root, "Server Port", "80", "80")pubkeyField = edit(root, "DNSTT public key (hex)", "", "text from /etc/dnstt/server.pub")
         protocolSpinner = spinner(root, "Protocol", protocols)
         idField = edit(root, "UUID or Trojan password", "", "account UUID")
         pathSpinner = spinner(root, "WebSocket path (must match the protocol)", paths)
@@ -188,7 +192,9 @@ class MainActivity : Activity() {
 
     private fun readAccount() = VpnAccount(
         name = nameField.text.toString().trim().ifBlank { "My account" },
-        domain = domainField.text.toString().trim(),
+                serverAddress = serverAddressField.text.toString().trim().ifBlank { "127.0.0.1" },
+        serverPort = serverPortField.text.toString().trim().toIntOrNull() ?: 80,
+domain = domainField.text.toString().trim(),
         pubkey = pubkeyField.text.toString().trim(),
         resolvers = resolversField.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() },
         protocol = protocolSpinner.selectedItem.toString(),

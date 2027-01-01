@@ -56,7 +56,7 @@ object XrayConfigBuilder {
             .put("handshake", 12).put("connIdle", 600).put("uplinkOnly", 5).put("downlinkOnly", 30)))
 
         val config = JSONObject()
-            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("log", JSONObject().put("loglevel", "debug"))
             .put("inbounds", JSONArray().put(socksIn))
             .put("outbounds", JSONArray().put(proxy)
                 .put(JSONObject().put("protocol", "freedom").put("tag", "direct")))

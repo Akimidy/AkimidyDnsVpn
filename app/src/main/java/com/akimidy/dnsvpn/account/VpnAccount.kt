@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class VpnAccount(
+    val serverAddress: String = "127.0.0.1",
+    val serverPort: Int = 80,
     val name: String,
     val domain: String,
     val pubkey: String,
@@ -31,7 +33,8 @@ data class VpnAccount(
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("name", name); put("domain", domain); put("pubkey", pubkey)
+        put("serverAddress", serverAddress).put("serverPort", serverPort)
+            .put("name", name); put("domain", domain); put("pubkey", pubkey)
         put("resolvers", JSONArray(resolvers)); put("protocol", protocol); put("id", id)
         put("path", path); put("host", host); put("dnsMode", dnsMode)
         put("dohUrl", dohUrl); put("dotHost", dotHost); put("muxEnabled", muxEnabled)
@@ -43,7 +46,9 @@ data class VpnAccount(
             val arr = o.optJSONArray("resolvers") ?: JSONArray()
             val resolvers = (0 until arr.length()).map { arr.getString(it) }
             return VpnAccount(
-                name = o.optString("name", "My account"),
+                            serverAddress = json.optString("serverAddress", "127.0.0.1"),
+            serverPort = json.optInt("serverPort", 80),
+name = o.optString("name", "My account"),
                 domain = o.optString("domain"),
                 pubkey = o.optString("pubkey"),
                 resolvers = resolvers.ifEmpty { listOf("8.8.8.8:53", "1.1.1.1:53", "9.9.9.9:53") },

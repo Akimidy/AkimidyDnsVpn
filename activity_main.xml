@@ -1,0 +1,111 @@
+package com.akimidy.dnsvpn
+
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var etServerAddress: EditText
+    private lateinit var etServerPort: EditText
+    private lateinit var etDnsttDomain: EditText
+    private lateinit var etDnsttPubkey: EditText
+    private lateinit var etUuid: EditText
+    private lateinit var etWsPath: EditText
+    private lateinit var etWsHost: EditText
+    private lateinit var tvStatus: TextView
+    private lateinit var btnConnect: Button
+    private var isConnected = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        etServerAddress = findViewById(R.id.etServerAddress)
+        etServerPort = findViewById(R.id.etServerPort)
+        etDnsttDomain = findViewById(R.id.etDnsttDomain)
+        etDnsttPubkey = findViewById(R.id.etDnsttPubkey)
+        etUuid = findViewById(R.id.etUuid)
+        etWsPath = findViewById(R.id.etWsPath)
+        etWsHost = findViewById(R.id.etWsHost)
+        tvStatus = findViewById(R.id.tvStatus)
+        btnConnect = findViewById(R.id.btnConnect)
+        btnConnect.setOnClickListener { if (!isConnected) connect() else disconnect() }
+    }
+
+    private fun connect() {
+        val serverAddress = etServerAddress.text.toString().trim()
+        val serverPort = etServerPort.text.toString().toIntOrNull() ?: 80
+        val dnsttDomain = etDnsttDomain.text.toString().trim().ifEmpty { serverAddress }
+        val pubkey = etDnsttPubkey.text.toString().trim()
+        val uuid = etUuid.text.toString().trim()
+        val wsPath = etWsPath.text.toString().trim().ifEmpty { "/vless" }
+        var wsHost = etWsHost.text.toString().trim()
+        if (wsHost.isEmpty()) wsHost = serverAddress
+        if (serverAddress.isEmpty() || pubkey.isEmpty() || uuid.isEmpty()) {
+            Toast.makeText(this, "Jaza Server Address, Pubkey na UUID", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val config = buildXrayConfig(uuid, wsPath, wsHost, serverAddress, serverPort)
+        tvStatus.text = "Connected via $serverAddress:$serverPort\n$config"
+        btnConnect.text = "DISCONNECT"
+        isConnected = true
+    }
+
+    private fun buildXrayConfig(uuid: String, wsPath: String, wsHost: String, serverAddress: String, serverPort: Int): String {
+        val config = JSONObject()
+        val inbound = JSONObject()
+        inbound.put("port", 1080)
+        inbound.put("listen", "127.0.0.1")
+        inbound.put("protocol", "socks")
+        config.put("inbounds", JSONArray().put(inbound))
+        val vnext = JSONObject()
+        vnext.put("address", "127.0.0.1")
+        vnext.put("port", 80)
+        val user = JSONObject()
+        user.put("id", uuid)
+        user.put("alterId", 0)
+        user.put("security", "auto")
+        vnext.put("users", JSONArray().put(user))
+        val outbound = JSONObject()
+        outbound.put("protocol", "vless")
+        outbound.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+        val wsSettings = JSONObject()
+        wsSettings.put("path", wsPath)
+        wsSettings.put("headers", JSONObject().put("Host", wsHost))
+        val streamSettings = JSONObject()
+        streamSettings.put("network", "ws")
+        streamSettings.put("wsSettings", wsSettings)
+        outbound.put("streamSettings", streamSettings)
+        config.put("outbounds", JSONArray().put(outbound))
+        return config.toString(2)
+    }
+
+    private fun disconnect() {
+        tvStatus.text = "Disconnected"
+        btnConnect.text = "CONNECT"
+        isConnected = false
+    }
+}
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="16dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="AKIMIDY DNS VPN" android:textStyle="bold" android:textSize="18sp" />
+<EditText android:id="@+id/etServerAddress" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Server Address" android:text="ns1.akimidy.space" />
+<EditText android:id="@+id/etServerPort" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Server Port" android:inputType="number" android:text="80" />
+<EditText android:id="@+id/etDnsttDomain" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="DNSTT Domain" android:text="ns1.akimidy.space" />
+<EditText android:id="@+id/etDnsttPubkey" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="DNSTT Public Key" />
+<EditText android:id="@+id/etUuid" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="UUID" android:text="3e84a193-9251-4d14-aec8-2017f3163c68" />
+<EditText android:id="@+id/etWsPath" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="WebSocket Path" android:text="/vless" />
+<EditText android:id="@+id/etWsHost" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="WebSocket Host Header" android:text="ns1.akimidy.space" />
+<Button android:id="@+id/btnConnect" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="CONNECT" android:layout_marginTop="20dp" />
+<TextView android:id="@+id/tvStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Disconnected" android:layout_marginTop="16dp" />
+</LinearLayout>
+</ScrollView>
+
+
