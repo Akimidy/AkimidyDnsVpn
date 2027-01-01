@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -30,8 +31,13 @@ import android.widget.TextView
 import android.widget.Toast
 import com.akimidy.dnsvpn.account.AccountStore
 import com.akimidy.dnsvpn.account.VpnAccount
+import com.akimidy.dnsvpn.config.ConfigFileCodec
 import com.akimidy.dnsvpn.vpn.VpnStatus
 import com.akimidy.dnsvpn.vpn.VpnTunnelService
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val backgroundColor = Color.rgb(7, 15, 29)
@@ -58,6 +64,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var logView: TextView
     private val ui = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var pendingExport: ByteArray? = null
     private val refresh = object : Runnable {
         override fun run() {
             val st = VpnStatus.state
@@ -70,6 +78,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExport = savedInstanceState?.getByteArray(STATE_PENDING_EXPORT)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(36))
@@ -141,6 +150,22 @@ class MainActivity : Activity() {
         val paste = actionButton("Paste account JSON", accentColor)
         root.addView(paste, buttonParams())
         paste.setOnClickListener { importFromClipboard() }
+
+        val configRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val importFile = actionButton("Import file / cloud", Color.rgb(40, 61, 83))
+        configRow.addView(importFile, rowButtonParams())
+        importFile.setOnClickListener { chooseConfigFile() }
+        val exportFile = actionButton("Export encrypted", accentColor, Color.rgb(6, 28, 30))
+        configRow.addView(exportFile, rowButtonParams())
+        exportFile.setOnClickListener { beginConfigExport() }
+        root.addView(configRow, buttonParams())
+
+        val importUrl = actionButton("Import HTTPS config link", Color.rgb(40, 61, 83))
+        root.addView(importUrl, buttonParams())
+        importUrl.setOnClickListener { promptConfigUrl() }
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -228,6 +253,238 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun chooseConfigFile() {
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*"),
+            REQUEST_IMPORT_FILE
+        )
+    }
+
+    private fun beginConfigExport() {
+        val account = readAccount()
+        val error = account.validate()
+        if (error != null) {
+            showError(error)
+            return
+        }
+        val name = account.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.', '_').take(48).ifBlank { "akimidy-config" }
+        promptExportPassword(name)
+    }
+
+    private fun promptExportPassword(fileName: String) {
+        val password = passwordField("At least 8 characters")
+        val confirmation = passwordField("Re-enter password")
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(password)
+            addView(confirmation)
+            addView(label("This file is encrypted. Share its password separately.",
+                13f, Color.rgb(80, 95, 110)).apply {
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Protect configuration file")
+            .setView(content)
+            .setPositiveButton("Choose file", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val entered = password.text.toString()
+                if (entered.length < 8) {
+                    password.error = "Use at least 8 characters"
+                    return@setOnClickListener
+                }
+                if (entered != confirmation.text.toString()) {
+                    confirmation.error = "Passwords do not match"
+                    return@setOnClickListener
+                }
+                val key = entered.toCharArray()
+                try {
+                    val encrypted = ConfigFileCodec.encrypt(readAccount().toJson().toString(), key)
+                    pendingExport = encrypted
+                    startActivityForResult(
+                        Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/octet-stream")
+                            .putExtra(Intent.EXTRA_TITLE, "$fileName.akvpn"),
+                        REQUEST_EXPORT_FILE
+                    )
+                    dialog.dismiss()
+                } catch (e: Exception) {
+                    pendingExport?.fill(0)
+                    pendingExport = null
+                    showConfigMessage("Could not encrypt configuration: ${e.message ?: "unknown error"}")
+                } finally {
+                    key.fill('\u0000')
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun promptImportPassword(encryptedText: String) {
+        val password = passwordField("File password")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Unlock configuration")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), dp(8), dp(20), 0)
+                addView(password)
+            })
+            .setPositiveButton("Unlock", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key = password.text.toString().toCharArray()
+                try {
+                    val clearText = ConfigFileCodec.decrypt(encryptedText, key)
+                    applyImportedAccount(clearText)
+                    dialog.dismiss()
+                } catch (e: Exception) {
+                    password.error = e.message ?: "Could not unlock this file"
+                } finally {
+                    key.fill('\u0000')
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun promptConfigUrl() {
+        val urlField = editText("https://example.com/config.akvpn").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Import HTTPS configuration link")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), dp(8), dp(20), 0)
+                addView(urlField)
+            })
+            .setPositiveButton("Download", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val link = urlField.text.toString().trim()
+                if (!link.startsWith("https://", ignoreCase = true)) {
+                    urlField.error = "Only HTTPS configuration links are supported"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                status.text = "Downloading configuration…"
+                io.execute {
+                    try {
+                        val contents = downloadHttpsConfig(link)
+                        ui.post { handleConfigText(contents) }
+                    } catch (e: Exception) {
+                        ui.post { showConfigMessage("Configuration download failed: ${e.message ?: "unknown error"}") }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun downloadHttpsConfig(startUrl: String): String {
+        var current = URL(startUrl)
+        repeat(MAX_REDIRECTS + 1) { redirect ->
+            require(current.protocol.equals("https", ignoreCase = true)) {
+                "The link or redirect must use HTTPS."
+            }
+            val connection = current.openConnection() as? HttpURLConnection
+                ?: error("Unsupported configuration URL.")
+            connection.connectTimeout = NETWORK_TIMEOUT_MS
+            connection.readTimeout = NETWORK_TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            try {
+                val response = connection.responseCode
+                if (response in 300..399) {
+                    require(redirect < MAX_REDIRECTS) { "Too many redirects." }
+                    val location = connection.getHeaderField("Location")
+                        ?: error("The server returned a redirect without a target.")
+                    current = URL(current, location)
+                    require(current.protocol.equals("https", ignoreCase = true)) {
+                        "The link redirected to a non-HTTPS address."
+                    }
+                } else {
+                    require(response in 200..299) { "Server returned HTTP $response." }
+                    val length = connection.contentLengthLong
+                    require(length <= MAX_CONFIG_BYTES) { "Configuration file is too large." }
+                    return connection.inputStream.use { input ->
+                        readBounded(input, MAX_CONFIG_BYTES).toString(Charsets.UTF_8)
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        error("Unable to download configuration.")
+    }
+
+    private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(output.size() + count <= maxBytes) { "Configuration file is too large." }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
+    private fun handleConfigText(text: String) {
+        if (text.isBlank()) {
+            showConfigMessage("Configuration file is empty.")
+        } else if (ConfigFileCodec.isEncrypted(text)) {
+            promptImportPassword(text)
+        } else {
+            applyImportedAccount(text)
+        }
+    }
+
+    private fun applyImportedAccount(text: String) {
+        try {
+            val account = VpnAccount.fromJson(text.trim())
+            fill(account)
+            val error = account.validate()
+            if (error == null) {
+                status.text = "Configuration imported. Save account, then Connect."
+                VpnStatus.log("Configuration imported")
+                Toast.makeText(this, "Configuration imported. Save it before connecting.", Toast.LENGTH_LONG).show()
+            } else {
+                showConfigMessage(error)
+            }
+        } catch (e: Exception) {
+            showConfigMessage("Invalid configuration file: ${e.message ?: "could not read account settings"}")
+        }
+    }
+
+    private fun showConfigMessage(message: String) {
+        VpnStatus.log(message)
+        status.text = message
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun passwordField(hintText: String) = editText(hintText).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+
+    private fun editText(hintText: String) = EditText(this).apply {
+        hint = hintText
+        textSize = 15f
+        setTextColor(Color.rgb(17, 31, 49))
+        setHintTextColor(Color.rgb(105, 117, 130))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = shape(Color.WHITE, dp(12), Color.rgb(150, 164, 178))
+    }
+
     private fun showLog() {
         val view = TextView(this).apply {
             text = VpnStatus.logText().ifBlank { "No log yet." }
@@ -291,11 +548,68 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT_FILE) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) readConfigFile(uri) else showConfigMessage("No file was selected.")
+            }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_FILE) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) writeConfigFile(uri) else discardPendingExport()
+            } else {
+                discardPendingExport()
+            }
+            return
+        }
         if (requestCode == 1001 && resultCode == RESULT_OK) {
             AccountStore(this).load()?.let { startVpn(it) }
         } else if (requestCode == 1001) {
             showError("VPN permission was not granted.")
         }
+    }
+
+    private fun readConfigFile(uri: Uri) {
+        status.text = "Reading configuration…"
+        io.execute {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { readBounded(it, MAX_CONFIG_BYTES) }
+                    ?: error("Could not open the selected file.")
+                val text = bytes.toString(Charsets.UTF_8)
+                ui.post { handleConfigText(text) }
+            } catch (e: Exception) {
+                ui.post { showConfigMessage("Could not import file: ${e.message ?: "unknown error"}") }
+            }
+        }
+    }
+
+    private fun writeConfigFile(uri: Uri) {
+        val contents = pendingExport ?: run {
+            showError("No encrypted configuration is waiting to be saved.")
+            return
+        }
+        pendingExport = null
+        io.execute {
+            try {
+                contentResolver.openOutputStream(uri, "wt")?.use { it.write(contents) }
+                    ?: error("Could not open the selected save location.")
+                ui.post {
+                    status.text = "Encrypted configuration saved."
+                    Toast.makeText(this, "Encrypted file saved", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                ui.post { showError("Could not save configuration: ${e.message ?: "unknown error"}") }
+            } finally {
+                contents.fill(0)
+            }
+        }
+    }
+
+    private fun discardPendingExport() {
+        pendingExport?.fill(0)
+        pendingExport = null
     }
 
     private fun edit(
@@ -410,4 +724,24 @@ class MainActivity : Activity() {
     ).apply { marginEnd = dp(6) }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        discardPendingExport()
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingExport?.let { outState.putByteArray(STATE_PENDING_EXPORT, it) }
+        super.onSaveInstanceState(outState)
+    }
+
+    companion object {
+        private const val STATE_PENDING_EXPORT = "pending_encrypted_export"
+        private const val REQUEST_IMPORT_FILE = 3001
+        private const val REQUEST_EXPORT_FILE = 3002
+        private const val MAX_CONFIG_BYTES = 1_048_576
+        private const val MAX_REDIRECTS = 5
+        private const val NETWORK_TIMEOUT_MS = 15_000
+    }
 }

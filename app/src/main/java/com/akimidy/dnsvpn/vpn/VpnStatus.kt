@@ -18,6 +18,7 @@ object VpnStatus {
     }
 
     fun log(message: String) {
+        if (state == "Connected" && isRoutineEngineOutput(message)) return
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         lines.addLast("$stamp $message")
         while (lines.size > 500) lines.pollFirst()
@@ -25,4 +26,11 @@ object VpnStatus {
     }
 
     fun logText(): String = lines.joinToString("\n")
+
+    private fun isRoutineEngineOutput(message: String): Boolean {
+        val engineOutput = message.startsWith("[dnstt]") || message.startsWith("[xray]")
+        if (!engineOutput) return false
+        val lower = message.lowercase()
+        return listOf("warning", "error", "failed", "fatal", "panic").none(lower::contains)
+    }
 }

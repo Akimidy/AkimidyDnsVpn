@@ -21,6 +21,9 @@ entered in the app.
 - Xray timeouts are set for a slow DNS tunnel (handshake 12 s, half-close 5/30 s, idle 600 s) and mux is on (8).
 - Xray includes pinned DNS host mappings and sends its `1.1.1.1` UDP resolver through the proxy. The tunnel uses IPv4 DNS answers because the current TUN bridge is IPv4-focused.
 - The latest Xray requires flat VLESS/VMess/Trojan outbound settings. Older configs using `settings.vnext` or `settings.servers` fail to start.
+- Routine engine output is suppressed from the app log after the connection is healthy; warnings, errors, and tunnel health failures are still retained.
+- Exported `.akvpn` files are encrypted with AES-256-GCM and PBKDF2-HMAC-SHA256. Use a unique password with at least 8 characters and share it separately. The import picker can open phone files and cloud-storage providers, and HTTPS config URLs are supported. Existing plain account JSON can also be imported.
+- The launcher uses a custom DNS-shield icon.
 
 ## Build it without a computer (GitHub Actions)
 1. Create a GitHub repository and upload everything in this folder (keep the .github folder).
