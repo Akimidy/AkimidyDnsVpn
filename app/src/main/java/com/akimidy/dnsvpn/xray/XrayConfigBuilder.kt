@@ -16,25 +16,28 @@ object XrayConfigBuilder {
         require(dnsttLocalPort in 1025..65535)
 
         val settings = JSONObject()
+            .put("address", "127.0.0.1")
+            .put("port", dnsttLocalPort)
         when (account.protocol) {
             "vless" -> {
-                val user = JSONObject().put("id", account.id).put("encryption", "none").put("level", 0)
-                settings.put("vnext", JSONArray().put(vnext(dnsttLocalPort, user)))
+                settings.put("id", account.id)
+                    .put("encryption", "none")
+                    .put("level", 0)
             }
             "vmess" -> {
-                val user = JSONObject().put("id", account.id).put("alterId", 0).put("security", "auto").put("level", 0)
-                settings.put("vnext", JSONArray().put(vnext(dnsttLocalPort, user)))
+                settings.put("id", account.id)
+                    .put("security", "auto")
+                    .put("level", 0)
             }
-            else -> {
-                val server = JSONObject()
-                    .put("address", "127.0.0.1").put("port", dnsttLocalPort)
-                    .put("password", account.id).put("level", 0)
-                settings.put("servers", JSONArray().put(server))
-            }
+            "trojan" -> settings.put("password", account.id).put("level", 0)
+            else -> error("Unsupported protocol: ${account.protocol}")
+        }
+        if (account.muxEnabled && account.protocol in setOf("vless", "vmess")) {
+            settings.put("multiplex", JSONObject().put("maxInnerConns", 8))
         }
 
         val ws = JSONObject().put("path", account.path)
-            .put("headers", JSONObject().put("Host", account.host.ifBlank { account.domain }))
+            .put("host", account.host.ifBlank { account.domain })
         val stream = JSONObject().put("network", "ws").put("security", "none").put("wsSettings", ws)
 
         val proxy = JSONObject()
@@ -42,7 +45,6 @@ object XrayConfigBuilder {
             .put("protocol", account.protocol)
             .put("settings", settings)
             .put("streamSettings", stream)
-        if (account.muxEnabled) proxy.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
 
         val socksIn = JSONObject()
             .put("tag", "socks-in").put("listen", "127.0.0.1").put("port", SOCKS_PORT).put("protocol", "socks")
@@ -67,7 +69,4 @@ object XrayConfigBuilder {
             .put("policy", policy)
         return config.toString(2)
     }
-
-    private fun vnext(port: Int, user: JSONObject) = JSONObject()
-        .put("address", "127.0.0.1").put("port", port).put("users", JSONArray().put(user))
 }
