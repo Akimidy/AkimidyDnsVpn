@@ -11,6 +11,33 @@ import org.json.JSONObject
  */
 object XrayConfigBuilder {
     const val SOCKS_PORT = 10808
+    private val dnsUpstreams = listOf("1.1.1.1")
+
+    private fun dnsHosts() = JSONObject().apply {
+        put("dns.alidns.com", JSONArray()
+            .put("223.5.5.5").put("223.6.6.6")
+            .put("2400:3200::1").put("2400:3200:baba::1"))
+        put("dns.cloudflare.com", JSONArray()
+            .put("104.16.132.229").put("104.16.133.229")
+            .put("2606:4700::6810:84e5").put("2606:4700::6810:85e5"))
+        put("one.one.one.one", JSONArray()
+            .put("1.1.1.1").put("1.0.0.1")
+            .put("2606:4700:4700::1111").put("2606:4700:4700::1001"))
+        put("dns.quad9.net", JSONArray()
+            .put("9.9.9.9").put("149.112.112.112")
+            .put("2620:fe::fe").put("2620:fe::9"))
+        put("dot.pub", JSONArray().put("1.12.12.12").put("120.53.53.53"))
+        put("cloudflare-dns.com", JSONArray()
+            .put("104.16.248.249").put("104.16.249.249")
+            .put("2606:4700::6810:f8f9").put("2606:4700::6810:f9f9"))
+        put("common.dot.dns.yandex.net", JSONArray()
+            .put("77.88.8.8").put("77.88.8.1")
+            .put("2a02:6b8::feed:0ff").put("2a02:6b8:0:1::feed:0ff"))
+        put("domain:googleapis.cn", "googleapis.com")
+        put("dns.google", JSONArray()
+            .put("8.8.8.8").put("8.8.4.4")
+            .put("2001:4860:4860::8888").put("2001:4860:4860::8844"))
+    }
 
     fun build(account: VpnAccount, dnsttLocalPort: Int = 7000): String {
         require(dnsttLocalPort in 1025..65535)
@@ -57,15 +84,28 @@ object XrayConfigBuilder {
         val policy = JSONObject().put("levels", JSONObject().put("0", JSONObject()
             .put("handshake", 12).put("connIdle", 600).put("uplinkOnly", 5).put("downlinkOnly", 30)))
 
+        val dns = JSONObject()
+            .put("hosts", dnsHosts())
+            .put("servers", JSONArray(dnsUpstreams))
+            // The TUN bridge is IPv4-focused; keep DNS answers aligned with supported routing.
+            .put("queryStrategy", "UseIPv4")
+        val dnsRoutingRule = JSONObject()
+            .put("type", "field")
+            .put("ip", JSONArray(dnsUpstreams))
+            .put("port", "53")
+            .put("network", "udp")
+            .put("outboundTag", "proxy")
+
         val config = JSONObject()
             .put("log", JSONObject().put("loglevel", "debug"))
             .put("inbounds", JSONArray().put(socksIn))
             .put("outbounds", JSONArray().put(proxy)
                 .put(JSONObject().put("protocol", "freedom").put("tag", "direct")))
-            .put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", JSONArray().put(
-                JSONObject().put("type", "field").put("inboundTag", JSONArray().put("socks-in"))
+            .put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", JSONArray()
+                .put(dnsRoutingRule)
+                .put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put("socks-in"))
                     .put("outboundTag", "proxy"))))
-            .put("dns", JSONObject().put("servers", JSONArray().put("1.1.1.1")).put("queryStrategy", "UseIPv4"))
+            .put("dns", dns)
             .put("policy", policy)
         return config.toString(2)
     }

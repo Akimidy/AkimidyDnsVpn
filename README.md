@@ -19,6 +19,8 @@ entered in the app.
 - 5 restarts within 2 minutes -> waits 30 s.
 - The app bypasses its own VPN (so the DNS tunnel does not loop). DNS and IPv6 from other apps are forced into the tunnel (no leak).
 - Xray timeouts are set for a slow DNS tunnel (handshake 12 s, half-close 5/30 s, idle 600 s) and mux is on (8).
+- Xray includes pinned DNS host mappings and sends its `1.1.1.1` UDP resolver through the proxy. The tunnel uses IPv4 DNS answers because the current TUN bridge is IPv4-focused.
+- The latest Xray requires flat VLESS/VMess/Trojan outbound settings. Older configs using `settings.vnext` or `settings.servers` fail to start.
 
 ## Build it without a computer (GitHub Actions)
 1. Create a GitHub repository and upload everything in this folder (keep the .github folder).
