@@ -68,7 +68,7 @@ class TunnelSupervisor(
             xrayFile = File(dir, "xray.json").apply { writeText(XrayConfigBuilder.build(account, DNSTT_PORT)) }
             resolverIdx = prefs.getInt("last_good_idx", 0) % resolverCount()
             if (account.muxEnabled && account.protocol in setOf("vless", "vmess")) {
-                recordEvent("Xray mux is enabled; UDP/443 (QUIC) traffic may be rejected.")
+                recordEvent("Saved profile requested Xray mux; it is disabled to prevent UDP/443 (QUIC) drops.")
             }
 
             bringUp("first start")

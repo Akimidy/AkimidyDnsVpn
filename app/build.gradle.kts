@@ -13,9 +13,9 @@ android {
         targetSdk = 35
         versionCode = 6
         versionName = "1.5.0"
-        ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
+        ndk { abiFilters.add("arm64-v8a") }
     }
-    // The tunnel engines are executables shipped as lib*.so in jniLibs for each supported ABI.
+    // The tunnel engines are executables shipped as lib*.so in jniLibs/arm64-v8a.
     // Android only leaves them on disk (and executable) when libraries are not kept compressed.
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {

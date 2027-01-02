@@ -68,7 +68,6 @@ class MainActivity : Activity() {
     private lateinit var dnsModeSpinner: Spinner
     private lateinit var dohField: EditText
     private lateinit var dotField: EditText
-    private lateinit var muxCheck: CheckBox
     private lateinit var status: TextView
     private lateinit var lockedNotice: TextView
     private lateinit var connectButton: Button
@@ -161,16 +160,8 @@ class MainActivity : Activity() {
         lockableViews += dnsCard
         root.addView(dnsCard, cardParams())
 
-        val advancedCard = section("ADVANCED", "Optional Xray transport setting")
-        muxCheck = CheckBox(this).apply {
-            text = "Enable Xray mux"
-            setTextColor(Color.WHITE)
-            isChecked = false
-            buttonTintList = android.content.res.ColorStateList.valueOf(accentColor)
-        }
-        advancedCard.addView(muxCheck)
-        lockableViews += advancedCard
-        root.addView(advancedCard, cardParams())
+        val transportNote = section("TRANSPORT", "Xray mux is disabled to avoid UDP/443 (QUIC) traffic drops.")
+        root.addView(transportNote, cardParams())
 
         val paste = actionButton("Paste account JSON", accentColor)
         lockableViews += paste
@@ -329,7 +320,7 @@ class MainActivity : Activity() {
         serverAddressField.setText(a.serverAddress); serverPortField.setText(a.serverPort.toString())
         idField.setText(a.id); hostField.setText(a.host)
         resolversField.setText(a.resolvers.joinToString(", "))
-        dohField.setText(a.dohUrl); dotField.setText(a.dotHost); muxCheck.isChecked = a.muxEnabled
+        dohField.setText(a.dohUrl); dotField.setText(a.dotHost)
         protocolSpinner.setSelection(protocols.indexOf(a.protocol).coerceAtLeast(0))
         pathSpinner.setSelection(paths.indexOf(a.path).coerceAtLeast(0))
         dnsModeSpinner.setSelection(dnsModes.indexOf(a.dnsMode).coerceAtLeast(0))
@@ -1005,7 +996,6 @@ class MainActivity : Activity() {
         dnsMode = dnsModeSpinner.selectedItem.toString(),
         dohUrl = dohField.text.toString().trim(),
         dotHost = dotField.text.toString().trim(),
-        muxEnabled = muxCheck.isChecked
     )
 
     private fun startVpn(account: VpnAccount) {

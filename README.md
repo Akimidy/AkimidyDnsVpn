@@ -18,7 +18,7 @@ entered in the app.
 - Restarts everything when an engine process dies or the phone's network changes (Wi-Fi <-> mobile data).
 - 5 restarts within 2 minutes -> waits 30 s.
 - The app bypasses its own VPN (so the DNS tunnel does not loop). DNS and IPv6 from other apps are forced into the tunnel (no leak).
-- Xray timeouts are set for a slow DNS tunnel (handshake 12 s, half-close 5/30 s, idle 600 s). Xray mux is optional and defaults off because XUDP can reject UDP/443 (QUIC) traffic.
+- Xray timeouts are set for a slow DNS tunnel (handshake 12 s, half-close 5/30 s, idle 600 s). Xray mux is disabled because its XUDP transport can reject UDP/443 (QUIC) traffic, which appeared in the supplied reconnect logs. Old profile mux flags are ignored.
 - Xray includes pinned DNS host mappings and sends its `1.1.1.1` UDP resolver through the proxy. The tunnel uses IPv4 DNS answers because the current TUN bridge is IPv4-focused.
 - The latest Xray requires flat VLESS/VMess/Trojan outbound settings. Older configs using `settings.vnext` or `settings.servers` fail to start.
 - Routine engine output is suppressed from the app log after the connection is healthy; warnings, errors, and tunnel health failures are still retained.
@@ -29,13 +29,13 @@ entered in the app.
 ## Build it without a computer (GitHub Actions)
 1. Create a GitHub repository and upload everything in this folder (keep the .github folder).
 2. Open the Actions tab -> "Build APK" -> Run workflow.
-3. Download the artifact `AkimidyTunnel-debug-apk-arm` and extract the downloaded ZIP. Install the `app-debug.apk` inside it; do not try to install the ZIP itself.
-The workflow builds dnstt-client and Xray-core from source for Android 64-bit ARM and 32-bit ARM, builds both tun2socks libraries,
+3. Download the artifact `AkimidyTunnel-debug-apk-arm64` and extract the downloaded ZIP. Install the `app-debug.apk` inside it; do not try to install the ZIP itself.
+The workflow builds dnstt-client and Xray-core from source for Android arm64, builds the tun2socks library,
 generates the JNI binding from the library it just built, then builds the APK.
 If a step fails, open it, copy the error, and send it to me or to the assistant you are using.
 
 ## Build locally
-Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so for each ABI into `app/src/main/jniLibs/arm64-v8a/` and `app/src/main/jniLibs/armeabi-v7a/`, run `tools/gen_tproxy_binding.py` against the library source, then build with Android Studio.
+Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so into `app/src/main/jniLibs/arm64-v8a/`, run `tools/gen_tproxy_binding.py` against the library source, then build with Android Studio.
 
 ## Account format (paste it with the "Paste account JSON" button)
 {"name":"My account","domain":"ns1.example.com","pubkey":"HEX FROM /etc/dnstt/server.pub","serverAddress":"127.0.0.1","serverPort":80,"resolvers":["8.8.8.8:53","1.1.1.1:53"],
@@ -50,7 +50,7 @@ Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so for each ABI into `app/s
 
 ## Known limits / not done yet
 - Not yet verified end-to-end on a phone. The three native pieces (dnstt-client, Xray, tun2socks) are built by CI from upstream sources; a version change can break a build.
-- Supports 64-bit ARM (`arm64-v8a`) and 32-bit ARM (`armeabi-v7a`). x86/x86_64 devices are not included. Installing a new CI debug APK over an existing app signed by a different key may require uninstalling the old app first; uninstalling removes local profiles. For consistent in-place updates, sign builds with the same private release keystore.
+- Supports 64-bit ARM (`arm64-v8a`) only. 32-bit ARM and x86/x86_64 devices are not included. Installing a new CI debug APK over an existing app signed by a different key may require uninstalling the old app first; uninstalling removes local profiles. For consistent in-place updates, sign builds with the same private release keystore.
 - DoH/DoT work only with endpoints written as IP addresses or if the Android build resolves hostnames; the plain UDP resolver list is the tested path in design.
 - No QR import or per-app routing list (only the app itself is excluded).
 - IPv4-focused: IPv6 is dropped inside the tunnel on purpose.

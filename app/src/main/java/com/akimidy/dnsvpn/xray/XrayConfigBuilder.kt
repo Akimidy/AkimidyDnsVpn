@@ -59,10 +59,6 @@ object XrayConfigBuilder {
             "trojan" -> settings.put("password", account.id).put("level", 0)
             else -> error("Unsupported protocol: ${account.protocol}")
         }
-        if (account.muxEnabled && account.protocol in setOf("vless", "vmess")) {
-            settings.put("multiplex", JSONObject().put("maxInnerConns", 8))
-        }
-
         val ws = JSONObject().put("path", account.path)
             .put("host", account.host.ifBlank { account.domain })
         val stream = JSONObject().put("network", "ws").put("security", "none").put("wsSettings", ws)
