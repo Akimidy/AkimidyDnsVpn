@@ -69,6 +69,11 @@ object XrayConfigBuilder {
             .put("settings", settings)
             .put("streamSettings", stream)
 
+        // Mux: ON = faster, OFF = stable for DNS tunnel (default OFF)
+        if (account.muxEnabled && (account.protocol == "vless" || account.protocol == "vmess")) {
+            proxy.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+        }
+
         val socksIn = JSONObject()
             .put("tag", "socks-in").put("listen", "127.0.0.1").put("port", SOCKS_PORT).put("protocol", "socks")
             .put("settings", JSONObject().put("auth", "noauth").put("udp", true))

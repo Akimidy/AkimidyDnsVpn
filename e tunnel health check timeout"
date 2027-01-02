@@ -1,0 +1,22 @@
+[1mdiff --git a/app/src/main/java/com/akimidy/dnsvpn/vpn/TunnelSupervisor.kt b/app/src/main/java/com/akimidy/dnsvpn/vpn/TunnelSupervisor.kt[m
+[1mindex b75af65..1eaef69 100644[m
+[1m--- a/app/src/main/java/com/akimidy/dnsvpn/vpn/TunnelSupervisor.kt[m
+[1m+++ b/app/src/main/java/com/akimidy/dnsvpn/vpn/TunnelSupervisor.kt[m
+[36m@@ -25,7 +25,7 @@[m [mclass TunnelSupervisor([m
+         const val SOCKS_PORT = XrayConfigBuilder.SOCKS_PORT[m
+         private const val FIRST_CHECK_DELAY_MS = 3_000L[m
+         private const val HEALTH_INTERVAL_MS = 15_000L[m
+[31m-        private const val HEALTH_TIMEOUT_MS = 10_000[m
+[32m+[m[32m        private const val HEALTH_TIMEOUT_MS = 20_000[m
+         private const val FAIL_LIMIT = 3[m
+         private const val HEALTH_HOST = "www.gstatic.com"[m
+         private const val HEALTH_PATH = "/generate_204"[m
+[36m@@ -51,7 +51,7 @@[m [mclass TunnelSupervisor([m
+         running.set(false)[m
+         worker?.interrupt()[m
+         try {[m
+[31m-            worker?.join(10_000)[m
+[32m+[m[32m            worker?.join(20_000)[m
+         } catch (ignored: InterruptedException) {[m
+         }[m
+         cleanup()[m

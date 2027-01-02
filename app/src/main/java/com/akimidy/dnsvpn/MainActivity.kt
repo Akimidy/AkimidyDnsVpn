@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private lateinit var dnsModeSpinner: Spinner
     private lateinit var dohField: EditText
     private lateinit var dotField: EditText
+    private lateinit var muxCheckBox: CheckBox
     private lateinit var status: TextView
     private lateinit var lockedNotice: TextView
     private lateinit var connectButton: Button
@@ -149,6 +150,8 @@ class MainActivity : Activity() {
         idField = edit(protocolCard, "UUID or Trojan password", "", "Account credential")
         pathSpinner = spinner(protocolCard, "WebSocket path (must match server)", paths)
         hostField = edit(protocolCard, "WebSocket Host header (optional)", "", "Defaults to the tunnel domain")
+        muxCheckBox = CheckBox(this).apply { text = "Enable Xray Mux (Faster, may drop on DNS)"; setTextColor(Color.rgb(17, 31, 49)) }
+        protocolCard.addView(muxCheckBox)
         lockableViews += protocolCard
         root.addView(protocolCard, cardParams())
 
@@ -160,7 +163,7 @@ class MainActivity : Activity() {
         lockableViews += dnsCard
         root.addView(dnsCard, cardParams())
 
-        val transportNote = section("TRANSPORT", "Xray mux is disabled to avoid UDP/443 (QUIC) traffic drops.")
+        val transportNote = section("TRANSPORT", "Mux OFF = stable for DNS. Mux ON = faster, may drop QUIC/UDP.")
         root.addView(transportNote, cardParams())
 
         val paste = actionButton("Paste account JSON", accentColor)
@@ -324,6 +327,7 @@ class MainActivity : Activity() {
         protocolSpinner.setSelection(protocols.indexOf(a.protocol).coerceAtLeast(0))
         pathSpinner.setSelection(paths.indexOf(a.path).coerceAtLeast(0))
         dnsModeSpinner.setSelection(dnsModes.indexOf(a.dnsMode).coerceAtLeast(0))
+        if (::muxCheckBox.isInitialized) muxCheckBox.isChecked = a.muxEnabled
     }
 
     private fun clearEditor() {
@@ -996,6 +1000,7 @@ class MainActivity : Activity() {
         dnsMode = dnsModeSpinner.selectedItem.toString(),
         dohUrl = dohField.text.toString().trim(),
         dotHost = dotField.text.toString().trim(),
+        muxEnabled = if (::muxCheckBox.isInitialized) muxCheckBox.isChecked else false,
     )
 
     private fun startVpn(account: VpnAccount) {
