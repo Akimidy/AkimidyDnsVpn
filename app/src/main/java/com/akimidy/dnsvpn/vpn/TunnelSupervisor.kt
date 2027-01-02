@@ -25,7 +25,7 @@ class TunnelSupervisor(
         const val SOCKS_PORT = XrayConfigBuilder.SOCKS_PORT
         private const val FIRST_CHECK_DELAY_MS = 3_000L
         private const val HEALTH_INTERVAL_MS = 15_000L
-        private const val HEALTH_TIMEOUT_MS = 10_000
+        private const val HEALTH_TIMEOUT_MS = 20_000
         private const val FAIL_LIMIT = 3
         private const val HEALTH_HOST = "www.gstatic.com"
         private const val HEALTH_PATH = "/generate_204"
@@ -51,7 +51,7 @@ class TunnelSupervisor(
         running.set(false)
         worker?.interrupt()
         try {
-            worker?.join(10_000)
+            worker?.join(20_000)
         } catch (ignored: InterruptedException) {
         }
         cleanup()
