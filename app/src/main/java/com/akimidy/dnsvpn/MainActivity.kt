@@ -3,6 +3,7 @@ package com.akimidy.dnsvpn
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -34,9 +35,13 @@ import com.akimidy.dnsvpn.account.VpnAccount
 import com.akimidy.dnsvpn.config.ConfigFileCodec
 import com.akimidy.dnsvpn.vpn.VpnStatus
 import com.akimidy.dnsvpn.vpn.VpnTunnelService
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -63,6 +68,10 @@ class MainActivity : Activity() {
     private lateinit var muxCheck: CheckBox
     private lateinit var status: TextView
     private lateinit var logView: TextView
+    private lateinit var lockedNotice: TextView
+    private lateinit var connectButton: Button
+    private val lockableViews = mutableListOf<View>()
+    private var selectedExpiryMillis: Long = AccountStore.NO_EXPIRY
     private val ui = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private var pendingExport: ByteArray? = null
@@ -102,6 +111,11 @@ class MainActivity : Activity() {
         val connectionCard = section("CONNECTION", "Whole-device VPN · this app is excluded")
         status = label(VpnStatus.state, 20f, Color.WHITE)
         connectionCard.addView(status)
+        lockedNotice = label("", 14f, accentColor).apply {
+            visibility = View.GONE
+            setPadding(0, dp(12), 0, 0)
+        }
+        connectionCard.addView(lockedNotice)
         root.addView(connectionCard, cardParams())
 
         val logCard = section("LIVE LOG", "Latest tunnel and health-check events")
@@ -116,11 +130,13 @@ class MainActivity : Activity() {
         nameField = edit(accountCard, "Account name", "My account")
         domainField = edit(accountCard, "DNSTT tunnel domain", "", "tunnel.yourdomain.com")
         pubkeyField = edit(accountCard, "DNSTT public key (hex)", "", "Text from /etc/dnstt/server.pub")
+        lockableViews += accountCard
         root.addView(accountCard, cardParams())
 
         val endpointCard = section("DNSTT FORWARDING TARGET", "Must match the TCP destination configured on your DNSTT server.")
         serverAddressField = edit(endpointCard, "Target address", "127.0.0.1", "V2Ray listener, mux, or IP")
         serverPortField = edit(endpointCard, "Target port", "80", "For example: 443", InputType.TYPE_CLASS_NUMBER)
+        lockableViews += endpointCard
         root.addView(endpointCard, cardParams())
 
         val protocolCard = section("PROTOCOL", "Credentials and WebSocket routing")
@@ -128,6 +144,7 @@ class MainActivity : Activity() {
         idField = edit(protocolCard, "UUID or Trojan password", "", "Account credential")
         pathSpinner = spinner(protocolCard, "WebSocket path (must match server)", paths)
         hostField = edit(protocolCard, "WebSocket Host header (optional)", "", "Defaults to the tunnel domain")
+        lockableViews += protocolCard
         root.addView(protocolCard, cardParams())
 
         val dnsCard = section("DNS TRANSPORT", "Choose how DNSTT reaches your server")
@@ -135,6 +152,7 @@ class MainActivity : Activity() {
         dnsModeSpinner = spinner(dnsCard, "DNS transport", dnsModes)
         dohField = edit(dnsCard, "DoH URL (only for DoH)", "https://dns.google/dns-query")
         dotField = edit(dnsCard, "DoT host:port (only for DoT)", "dns.google:853")
+        lockableViews += dnsCard
         root.addView(dnsCard, cardParams())
 
         val advancedCard = section("ADVANCED", "Optional Xray transport setting")
@@ -145,9 +163,11 @@ class MainActivity : Activity() {
             buttonTintList = android.content.res.ColorStateList.valueOf(accentColor)
         }
         advancedCard.addView(muxCheck)
+        lockableViews += advancedCard
         root.addView(advancedCard, cardParams())
 
         val paste = actionButton("Paste account JSON", accentColor)
+        lockableViews += paste
         root.addView(paste, buttonParams())
         paste.setOnClickListener { importFromClipboard() }
 
@@ -159,11 +179,12 @@ class MainActivity : Activity() {
         configRow.addView(importFile, rowButtonParams())
         importFile.setOnClickListener { chooseConfigFile() }
         val exportFile = actionButton("Export encrypted", accentColor, Color.rgb(6, 28, 30))
+        lockableViews += exportFile
         configRow.addView(exportFile, rowButtonParams())
         exportFile.setOnClickListener { beginConfigExport() }
         root.addView(configRow, buttonParams())
 
-        val importUrl = actionButton("Import HTTPS config link", Color.rgb(40, 61, 83))
+        val importUrl = actionButton("Import cloud config", Color.rgb(40, 61, 83))
         root.addView(importUrl, buttonParams())
         importUrl.setOnClickListener { promptConfigUrl() }
 
@@ -172,6 +193,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val save = actionButton("Save account", Color.rgb(40, 61, 83))
+        lockableViews += save
         controls.addView(save, rowButtonParams())
         save.setOnClickListener {
             val account = readAccount()
@@ -181,13 +203,31 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Account saved", Toast.LENGTH_SHORT).show()
         }
 
-        val start = actionButton("Connect", accentColor, Color.rgb(6, 28, 30))
-        controls.addView(start, rowButtonParams())
-        start.setOnClickListener {
-            val account = readAccount()
-            val error = account.validate()
-            if (error != null) { showError(error); return@setOnClickListener }
-            AccountStore(this).save(account)
+        connectButton = actionButton("Connect", accentColor, Color.rgb(6, 28, 30))
+        controls.addView(connectButton, rowButtonParams())
+        connectButton.setOnClickListener {
+            val store = AccountStore(this)
+            val account = if (store.isLocked()) {
+                if (store.isExpired()) {
+                    showError("This locked configuration has expired.")
+                    return@setOnClickListener
+                }
+                try {
+                    store.load() ?: run {
+                        showError("The locked configuration is missing.")
+                        return@setOnClickListener
+                    }
+                } catch (e: Exception) {
+                    showError("Could not unlock saved profile: ${e.message ?: "storage error"}")
+                    return@setOnClickListener
+                }
+            } else {
+                val entered = readAccount()
+                val error = entered.validate()
+                if (error != null) { showError(error); return@setOnClickListener }
+                store.save(entered)
+                entered
+            }
             val prepare = VpnService.prepare(this)
             if (prepare != null) startActivityForResult(prepare, 1001) else startVpn(account)
         }
@@ -212,7 +252,13 @@ class MainActivity : Activity() {
         logButton.setOnClickListener { showLog() }
         root.addView(utilityRow, buttonParams())
 
-        AccountStore(this).load()?.let { fill(it) }
+        try {
+            val store = AccountStore(this)
+            if (!store.isLocked()) store.load()?.let(::fill)
+            syncLockedProfileUi()
+        } catch (e: Exception) {
+            showError("Could not load saved profile: ${e.message ?: "storage error"}")
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001)
@@ -263,6 +309,10 @@ class MainActivity : Activity() {
     }
 
     private fun beginConfigExport() {
+        if (AccountStore(this).isLocked()) {
+            showConfigMessage("Locked profiles cannot be re-exported.")
+            return
+        }
         val account = readAccount()
         val error = account.validate()
         if (error != null) {
@@ -275,11 +325,54 @@ class MainActivity : Activity() {
     }
 
     private fun promptExportPassword(fileName: String) {
+        val outputName = editText(fileName).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine()
+        }
+        val lockConfig = CheckBox(this).apply {
+            text = "Lock configuration after import"
+            isChecked = true
+            setTextColor(Color.rgb(17, 31, 49))
+        }
+        val setExpiry = CheckBox(this).apply {
+            text = "Set an expiry date"
+            setTextColor(Color.rgb(17, 31, 49))
+        }
+        val expiryButton = Button(this).apply {
+            text = "Choose expiry date"
+            isAllCaps = false
+            isEnabled = false
+        }
+        selectedExpiryMillis = AccountStore.NO_EXPIRY
+        lockConfig.setOnCheckedChangeListener { _, checked ->
+            setExpiry.isEnabled = checked
+            if (!checked) {
+                setExpiry.isChecked = false
+                selectedExpiryMillis = AccountStore.NO_EXPIRY
+            }
+        }
+        setExpiry.setOnCheckedChangeListener { _, checked ->
+            expiryButton.isEnabled = checked
+            if (!checked) {
+                selectedExpiryMillis = AccountStore.NO_EXPIRY
+                expiryButton.text = "Choose expiry date"
+            } else if (selectedExpiryMillis == AccountStore.NO_EXPIRY) {
+                showExpiryPicker(expiryButton)
+            }
+        }
+        expiryButton.setOnClickListener { showExpiryPicker(expiryButton) }
         val password = passwordField("At least 8 characters")
         val confirmation = passwordField("Re-enter password")
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
+            addView(label("File name", 13f, Color.rgb(80, 95, 110)))
+            addView(outputName)
+            addView(lockConfig)
+            addView(setExpiry)
+            addView(expiryButton)
+            addView(label("The recipient enters the password once. A locked profile hides its settings and can connect until it expires.",
+                13f, Color.rgb(80, 95, 110)).apply { setPadding(0, dp(4), 0, dp(8)) })
             addView(password)
             addView(confirmation)
             addView(label("This file is encrypted. Share its password separately.",
@@ -306,13 +399,30 @@ class MainActivity : Activity() {
                 }
                 val key = entered.toCharArray()
                 try {
-                    val encrypted = ConfigFileCodec.encrypt(readAccount().toJson().toString(), key)
+                    val account = readAccount()
+                    val checkedError = account.validate()
+                    if (checkedError != null) {
+                        showError(checkedError)
+                        return@setOnClickListener
+                    }
+                    val expiry = if (setExpiry.isChecked) selectedExpiryMillis else AccountStore.NO_EXPIRY
+                    if (setExpiry.isChecked &&
+                        (expiry == AccountStore.NO_EXPIRY || expiry <= System.currentTimeMillis())) {
+                        showError("Choose an expiry date in the future.")
+                        return@setOnClickListener
+                    }
+                    val payload = JSONObject()
+                        .put("payloadVersion", LOCKED_PAYLOAD_VERSION)
+                        .put("locked", lockConfig.isChecked)
+                        .put("expiresAt", if (lockConfig.isChecked) expiry else AccountStore.NO_EXPIRY)
+                        .put("account", account.toJson())
+                    val encrypted = ConfigFileCodec.encrypt(payload.toString(), key)
                     pendingExport = encrypted
                     startActivityForResult(
                         Intent(Intent.ACTION_CREATE_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/octet-stream")
-                            .putExtra(Intent.EXTRA_TITLE, "$fileName.akvpn"),
+                            .putExtra(Intent.EXTRA_TITLE, safeExportFileName(outputName.text.toString())),
                         REQUEST_EXPORT_FILE
                     )
                     dialog.dismiss()
@@ -326,6 +436,41 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun showExpiryPicker(button: Button) {
+        val calendar = Calendar.getInstance().apply {
+            timeInMillis = if (selectedExpiryMillis == AccountStore.NO_EXPIRY) {
+                System.currentTimeMillis() + DEFAULT_EXPIRY_DAYS * 24L * 60L * 60L * 1000L
+            } else selectedExpiryMillis
+        }
+        DatePickerDialog(
+            this,
+            { _, year, month, day ->
+                val expiry = Calendar.getInstance().apply {
+                    set(year, month, day, 23, 59, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }.timeInMillis
+                if (expiry <= System.currentTimeMillis()) {
+                    showError("Expiry date must be in the future.")
+                } else {
+                    selectedExpiryMillis = expiry
+                    button.text = "Expires ${DateFormat.getDateInstance().format(Date(expiry))}"
+                }
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            datePicker.minDate = System.currentTimeMillis()
+        }.show()
+    }
+
+    private fun safeExportFileName(value: String): String {
+        val safe = value.trim().removeSuffix(".akvpn")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.', '_').take(48).ifBlank { "akimidy-config" }
+        return "$safe.akvpn"
     }
 
     private fun promptImportPassword(encryptedText: String) {
@@ -361,7 +506,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Import HTTPS configuration link")
+            .setTitle("Import cloud config")
             .setView(LinearLayout(this).apply {
                 setPadding(dp(20), dp(8), dp(20), 0)
                 addView(urlField)
@@ -451,19 +596,76 @@ class MainActivity : Activity() {
 
     private fun applyImportedAccount(text: String) {
         try {
-            val account = VpnAccount.fromJson(text.trim())
-            fill(account)
+            val source = text.trim()
+            val envelope = runCatching { JSONObject(source) }.getOrNull()
+            val isPayload = envelope?.has("payloadVersion") == true
+            val locked = if (isPayload) {
+                require(envelope!!.optInt("payloadVersion", -1) == LOCKED_PAYLOAD_VERSION) {
+                    "Unsupported protected configuration version."
+                }
+                envelope.optBoolean("locked", false)
+            } else false
+            val expiry = if (isPayload && locked) envelope!!.optLong("expiresAt", AccountStore.NO_EXPIRY)
+                else AccountStore.NO_EXPIRY
+            require(expiry >= AccountStore.NO_EXPIRY) { "Invalid configuration expiry date." }
+            if (locked && expiry != AccountStore.NO_EXPIRY && expiry <= System.currentTimeMillis()) {
+                error("This locked configuration has expired.")
+            }
+            val accountJson = if (isPayload) {
+                envelope!!.optJSONObject("account")?.toString()
+                    ?: error("Configuration file does not contain an account.")
+            } else source
+            val account = VpnAccount.fromJson(accountJson)
             val error = account.validate()
-            if (error == null) {
-                status.text = "Configuration imported. Save account, then Connect."
-                VpnStatus.log("Configuration imported")
-                Toast.makeText(this, "Configuration imported. Save it before connecting.", Toast.LENGTH_LONG).show()
-            } else {
+            if (error != null) {
                 showConfigMessage(error)
+            } else if (locked) {
+                AccountStore(this).saveLocked(account, expiry)
+                syncLockedProfileUi()
+                status.text = "Locked profile imported. Settings are hidden."
+                VpnStatus.log("Locked profile imported")
+                Toast.makeText(this, "Locked profile imported.", Toast.LENGTH_LONG).show()
+            } else {
+                AccountStore(this).save(account)
+                fill(account)
+                syncLockedProfileUi()
+                status.text = "Configuration imported. Connect when ready."
+                VpnStatus.log("Configuration imported")
+                Toast.makeText(this, "Configuration imported.", Toast.LENGTH_LONG).show()
             }
         } catch (e: Exception) {
             showConfigMessage("Invalid configuration file: ${e.message ?: "could not read account settings"}")
         }
+    }
+
+    private fun syncLockedProfileUi() {
+        val store = AccountStore(this)
+        val locked = store.isLocked()
+        lockableViews.forEach { it.visibility = if (locked) View.GONE else View.VISIBLE }
+        lockedNotice.visibility = if (locked) View.VISIBLE else View.GONE
+        if (!locked) {
+            connectButton.text = "Connect"
+            connectButton.isEnabled = true
+            connectButton.alpha = 1f
+            return
+        }
+
+        connectButton.text = "Connect locked profile"
+        val expired = store.isExpired()
+        connectButton.isEnabled = !expired
+        connectButton.alpha = if (expired) 0.5f else 1f
+        val accountName = try {
+            store.load()?.name ?: "Locked profile"
+        } catch (_: Exception) {
+            "Locked profile"
+        }
+        val expiry = store.expiresAtMillis()
+        val expiryText = when {
+            expired -> "Expired"
+            expiry == AccountStore.NO_EXPIRY -> "No expiry"
+            else -> "Expires ${DateFormat.getDateTimeInstance().format(Date(expiry))}"
+        }
+        lockedNotice.text = "$accountName  ·  Locked profile  ·  $expiryText\nConfiguration settings are hidden."
     }
 
     private fun showConfigMessage(message: String) {
@@ -565,7 +767,12 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == 1001 && resultCode == RESULT_OK) {
-            AccountStore(this).load()?.let { startVpn(it) }
+            try {
+                AccountStore(this).load()?.let { startVpn(it) }
+                    ?: showError("No account is available to start the VPN.")
+            } catch (e: Exception) {
+                showError("Could not load saved profile: ${e.message ?: "storage error"}")
+            }
         } else if (requestCode == 1001) {
             showError("VPN permission was not granted.")
         }
@@ -738,6 +945,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val STATE_PENDING_EXPORT = "pending_encrypted_export"
+        private const val LOCKED_PAYLOAD_VERSION = 1
+        private const val DEFAULT_EXPIRY_DAYS = 30
         private const val REQUEST_IMPORT_FILE = 3001
         private const val REQUEST_EXPORT_FILE = 3002
         private const val MAX_CONFIG_BYTES = 1_048_576

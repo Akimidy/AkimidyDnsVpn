@@ -8,6 +8,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -27,6 +29,22 @@ class VpnTunnelService : VpnService() {
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val expiryHandler = Handler(Looper.getMainLooper())
+    @Volatile private var activeExpiryMillis = AccountStore.NO_EXPIRY
+    private val expiryCheck = object : Runnable {
+        override fun run() {
+            val remaining = activeExpiryMillis - System.currentTimeMillis()
+            if (activeExpiryMillis == AccountStore.NO_EXPIRY) return
+            if (remaining <= 0) {
+                executor.execute {
+                    VpnStatus.log("Locked profile expired; disconnecting tunnel")
+                    shutdown()
+                }
+            } else {
+                expiryHandler.postDelayed(this, remaining)
+            }
+        }
+    }
     private var tun: ParcelFileDescriptor? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var supervisor: TunnelSupervisor? = null
@@ -53,8 +71,14 @@ class VpnTunnelService : VpnService() {
     private fun startTunnel(accountJson: String?) {
         try {
             shutdownQuietly()
+            val accountStore = AccountStore(this)
+            if (accountStore.isLocked() && accountStore.isExpired()) {
+                error("This locked configuration has expired.")
+            }
+            activeExpiryMillis = if (accountStore.isLocked()) accountStore.expiresAtMillis()
+                else AccountStore.NO_EXPIRY
             val account = accountJson?.let { VpnAccount.fromJson(it) }
-                ?: AccountStore(this).load()
+                ?: accountStore.load()
                 ?: error("No account configured.")
             account.validate()?.let { error(it) }
 
@@ -86,6 +110,12 @@ class VpnTunnelService : VpnService() {
             supervisor = sup
             sup.start()
             registerNetworkCallback()
+            if (activeExpiryMillis != AccountStore.NO_EXPIRY) {
+                expiryHandler.postDelayed(
+                    expiryCheck,
+                    (activeExpiryMillis - System.currentTimeMillis()).coerceAtLeast(0)
+                )
+            }
         } catch (e: Exception) {
             VpnStatus.log("Not connected: ${e.message}")
             VpnStatus.set("Error: ${e.message ?: "engine error"}", "")
@@ -112,6 +142,8 @@ class VpnTunnelService : VpnService() {
     }
 
     private fun shutdownQuietly() {
+        expiryHandler.removeCallbacks(expiryCheck)
+        activeExpiryMillis = AccountStore.NO_EXPIRY
         val cm = getSystemService(ConnectivityManager::class.java)
         netCallback?.let { runCatching { cm?.unregisterNetworkCallback(it) } }
         netCallback = null
