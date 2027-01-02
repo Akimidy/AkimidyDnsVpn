@@ -17,7 +17,7 @@ data class VpnAccount(
     val dnsMode: String = "udp",
     val dohUrl: String = "",
     val dotHost: String = "",
-    val muxEnabled: Boolean = true
+    val muxEnabled: Boolean = false
 ) {
     fun validate(): String? {
         if (serverAddress.isBlank()) return "Set the DNSTT server's forwarding target address."
@@ -61,7 +61,7 @@ data class VpnAccount(
                 dnsMode = o.optString("dnsMode", "udp"),
                 dohUrl = o.optString("dohUrl"),
                 dotHost = o.optString("dotHost"),
-                muxEnabled = o.optBoolean("muxEnabled", true)
+                muxEnabled = o.optBoolean("muxEnabled", false)
             )
         }
     }

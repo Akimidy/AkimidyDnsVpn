@@ -67,6 +67,9 @@ class TunnelSupervisor(
             pubkeyFile = File(dir, "dnstt.pub").apply { writeText(account.pubkey.trim() + "\n") }
             xrayFile = File(dir, "xray.json").apply { writeText(XrayConfigBuilder.build(account, DNSTT_PORT)) }
             resolverIdx = prefs.getInt("last_good_idx", 0) % resolverCount()
+            if (account.muxEnabled && account.protocol in setOf("vless", "vmess")) {
+                recordEvent("Xray mux is enabled; UDP/443 (QUIC) traffic may be rejected.")
+            }
 
             bringUp("first start")
             tun.start(tunFd, SOCKS_PORT, tunMtu)
@@ -79,26 +82,29 @@ class TunnelSupervisor(
                 if (!running.get()) break
 
                 if (networkChanged.getAndSet(false)) {
-                    VpnStatus.log("Network changed, restarting the tunnel")
+                    recordEvent("Network changed; restarting tunnel")
                     bringUp("network changed"); fails = 0; firstCheck = true
                     continue
                 }
                 if (!engines.dnsttAlive() || !engines.xrayAlive()) {
-                    VpnStatus.log("An engine process stopped, restarting")
+                    recordEvent("Tunnel engine stopped; restarting")
                     bringUp("engine stopped"); fails = 0; firstCheck = true
                     continue
                 }
                 val problem = SocksHealth.check(SOCKS_PORT, HEALTH_HOST, HEALTH_PATH, HEALTH_TIMEOUT_MS)
                 if (problem == null) {
-                    if (fails > 0) VpnStatus.log("Connection healthy again")
+                    if (fails > 0) recordEvent("Connection recovered via ${currentResolver()}")
+                    else if (VpnStatus.state != "Connected") recordEvent("Connected via ${currentResolver()}")
                     fails = 0
                     prefs.edit().putInt("last_good_idx", resolverIdx).apply()
                     publish("Connected")
                 } else {
                     fails++
                     VpnStatus.log("Health check failed ($fails/$FAIL_LIMIT): $problem")
-                    publish("Unstable ($fails/$FAIL_LIMIT)")
+                    if (fails == 1) recordEvent("Connection check failed: $problem")
+                    publish(if (fails >= FAIL_LIMIT) "Reconnecting" else "Checking connection")
                     if (fails >= FAIL_LIMIT) {
+                        recordEvent("Health check failed $FAIL_LIMIT times; switching DNS resolver")
                         resolverIdx = (resolverIdx + 1) % resolverCount()
                         bringUp("tunnel stalled, trying the next resolver")
                         fails = 0; firstCheck = true
@@ -108,7 +114,7 @@ class TunnelSupervisor(
         } catch (ignored: InterruptedException) {
             // stop() asked us to finish
         } catch (e: Throwable) {
-            VpnStatus.log("Stopped by error: ${e.message}")
+            recordEvent("Tunnel stopped by error: ${e.message ?: e.javaClass.simpleName}")
             publish("Error: ${e.message}")
         } finally {
             cleanup()
@@ -126,6 +132,7 @@ class TunnelSupervisor(
         }
         publish("Connecting")
         VpnStatus.log("Starting tunnel via ${currentResolver()} ($reason)")
+        recordEvent("Connecting via ${currentResolver()} ($reason)")
         VpnStatus.log(
             "Expected server-side DNSTT forwarding target: ${account.serverAddress}:${account.serverPort}"
         )
@@ -149,6 +156,11 @@ class TunnelSupervisor(
     private fun publish(state: String) {
         VpnStatus.set(state, currentResolver())
         onState(state, currentResolver())
+    }
+
+    private fun recordEvent(message: String) {
+        VpnStatus.log(message)
+        ConnectionHistory.record(context, message)
     }
 
     @Synchronized

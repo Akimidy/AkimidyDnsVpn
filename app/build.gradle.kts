@@ -11,11 +11,11 @@ android {
         applicationId = "com.akimidy.dnsvpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
-        ndk { abiFilters.add("arm64-v8a") }
+        versionCode = 6
+        versionName = "1.5.0"
+        ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
     }
-    // The tunnel engines are executables shipped as lib*.so in jniLibs/arm64-v8a.
+    // The tunnel engines are executables shipped as lib*.so in jniLibs for each supported ABI.
     // Android only leaves them on disk (and executable) when libraries are not kept compressed.
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {

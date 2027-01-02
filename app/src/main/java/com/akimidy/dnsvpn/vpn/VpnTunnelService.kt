@@ -38,6 +38,7 @@ class VpnTunnelService : VpnService() {
             if (remaining <= 0) {
                 executor.execute {
                     VpnStatus.log("Locked profile expired; disconnecting tunnel")
+                    ConnectionHistory.record(this@VpnTunnelService, "Locked profile expired; disconnected")
                     shutdown()
                 }
             } else {
@@ -58,7 +59,10 @@ class VpnTunnelService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> executor.execute { shutdown() }
+            ACTION_STOP -> executor.execute {
+                ConnectionHistory.record(this, "Disconnected by user")
+                shutdown()
+            }
             ACTION_START -> {
                 startForeground(NOTIFICATION_ID, notification("Starting VPN"))
                 val json = intent.getStringExtra(EXTRA_ACCOUNT_JSON)
@@ -81,6 +85,7 @@ class VpnTunnelService : VpnService() {
                 ?: accountStore.load()
                 ?: error("No account configured.")
             account.validate()?.let { error(it) }
+            ConnectionHistory.record(this, "VPN service started for profile “${account.name}”")
 
             val builder = Builder()
                 .setSession("Akimidy tunnel")
@@ -118,6 +123,7 @@ class VpnTunnelService : VpnService() {
             }
         } catch (e: Exception) {
             VpnStatus.log("Not connected: ${e.message}")
+            ConnectionHistory.record(this, "Could not start VPN: ${e.message ?: e.javaClass.simpleName}")
             VpnStatus.set("Error: ${e.message ?: "engine error"}", "")
             updateNotification("Not connected: ${e.message ?: "engine error"}")
             shutdownQuietly()
@@ -163,6 +169,7 @@ class VpnTunnelService : VpnService() {
     }
 
     override fun onRevoke() {
+        ConnectionHistory.record(this, "VPN permission revoked by Android")
         executor.execute { shutdown() }
         super.onRevoke()
     }

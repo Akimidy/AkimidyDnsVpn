@@ -35,6 +35,7 @@ import com.akimidy.dnsvpn.account.AccountStore
 import com.akimidy.dnsvpn.account.SavedProfile
 import com.akimidy.dnsvpn.account.VpnAccount
 import com.akimidy.dnsvpn.config.ConfigFileCodec
+import com.akimidy.dnsvpn.vpn.ConnectionHistory
 import com.akimidy.dnsvpn.vpn.VpnStatus
 import com.akimidy.dnsvpn.vpn.VpnTunnelService
 import org.json.JSONObject
@@ -256,13 +257,21 @@ class MainActivity : Activity() {
             startService(Intent(this, VpnTunnelService::class.java).setAction(VpnTunnelService.ACTION_STOP))
         }
 
+        val utilityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val historyButton = actionButton("Connection history", Color.rgb(40, 61, 83))
+        utilityRow.addView(historyButton, rowButtonParams())
+        historyButton.setOnClickListener { showConnectionHistory() }
         val battery = actionButton("Battery settings", Color.rgb(40, 61, 83))
+        utilityRow.addView(battery, rowButtonParams())
         battery.setOnClickListener {
             try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             catch (ignored: Exception) { Toast.makeText(this, "Open battery settings manually", Toast.LENGTH_LONG).show() }
         }
 
-        root.addView(battery, buttonParams())
+        root.addView(utilityRow, buttonParams())
 
         try {
             val store = AccountStore(this)
@@ -949,6 +958,37 @@ class MainActivity : Activity() {
     private fun showError(message: String) {
         VpnStatus.log(message)
         VpnStatus.set(message, "")
+    }
+
+    private fun showConnectionHistory() {
+        val entries = ConnectionHistory.entries(this)
+        val content = TextView(this).apply {
+            text = entries.asReversed().joinToString("\n\n").ifBlank { "No connection events recorded yet." }
+            textSize = 13f
+            setTextColor(Color.rgb(17, 31, 49))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(this).apply {
+            addView(content)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.55f).toInt()
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Connection history")
+            .setView(scroll)
+            .setPositiveButton("Clear history") { _, _ ->
+                try {
+                    ConnectionHistory.clear(this)
+                    Toast.makeText(this, "Connection history cleared", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    showConfigMessage(e.message ?: "Could not clear connection history.")
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun readAccount() = VpnAccount(
