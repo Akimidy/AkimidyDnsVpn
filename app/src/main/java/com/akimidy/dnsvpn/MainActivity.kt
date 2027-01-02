@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.ClipData
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -31,6 +32,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.akimidy.dnsvpn.account.AccountStore
+import com.akimidy.dnsvpn.account.SavedProfile
 import com.akimidy.dnsvpn.account.VpnAccount
 import com.akimidy.dnsvpn.config.ConfigFileCodec
 import com.akimidy.dnsvpn.vpn.VpnStatus
@@ -67,9 +69,9 @@ class MainActivity : Activity() {
     private lateinit var dotField: EditText
     private lateinit var muxCheck: CheckBox
     private lateinit var status: TextView
-    private lateinit var logView: TextView
     private lateinit var lockedNotice: TextView
     private lateinit var connectButton: Button
+    private lateinit var profilesContainer: LinearLayout
     private val lockableViews = mutableListOf<View>()
     private var selectedExpiryMillis: Long = AccountStore.NO_EXPIRY
     private val ui = Handler(Looper.getMainLooper())
@@ -77,10 +79,7 @@ class MainActivity : Activity() {
     private var pendingExport: ByteArray? = null
     private val refresh = object : Runnable {
         override fun run() {
-            val st = VpnStatus.state
-            status.text = if (VpnStatus.resolver.isBlank()) st else "$st  ·  ${VpnStatus.resolver}"
-            logView.text = VpnStatus.logText().lineSequence().toList().takeLast(5)
-                .joinToString("\n").ifBlank { "Waiting for connection activity…" }
+            status.text = VpnStatus.state
             ui.postDelayed(this, 1000)
         }
     }
@@ -100,7 +99,7 @@ class MainActivity : Activity() {
         root.addView(label("SECURE TUNNEL  /  V2RAY OVER DNS", 12f, accentColor).apply {
             setPadding(0, 0, 0, dp(8))
         })
-        root.addView(label("Akimidy VPN", 30f, Color.WHITE).apply {
+        root.addView(label("Akimidy tunnel", 30f, Color.WHITE).apply {
             setPadding(0, 0, 0, dp(4))
         })
         root.addView(label("Route device traffic through VLESS, VMess, or Trojan over your DNS tunnel.",
@@ -118,13 +117,19 @@ class MainActivity : Activity() {
         connectionCard.addView(lockedNotice)
         root.addView(connectionCard, cardParams())
 
-        val logCard = section("LIVE LOG", "Latest tunnel and health-check events")
-        logView = label("Waiting for connection activity…", 12f, Color.rgb(190, 207, 224)).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            setTextIsSelectable(true)
+        val profilesCard = section("PROFILES", "Select a saved tunnel or create another")
+        profilesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        profilesCard.addView(profilesContainer)
+        val newProfile = actionButton("＋  Add profile", Color.rgb(40, 61, 83))
+        profilesCard.addView(newProfile, buttonParams())
+        newProfile.setOnClickListener {
+            AccountStore(this).select(null)
+            clearEditor()
+            syncLockedProfileUi()
+            renderProfiles()
+            status.text = "New profile"
         }
-        logCard.addView(logView)
-        root.addView(logCard, cardParams())
+        root.addView(profilesCard, cardParams())
 
         val accountCard = section("ACCOUNT", "Name and DNS tunnel identity")
         nameField = edit(accountCard, "Account name", "My account")
@@ -171,28 +176,37 @@ class MainActivity : Activity() {
         root.addView(paste, buttonParams())
         paste.setOnClickListener { importFromClipboard() }
 
-        val configRow = LinearLayout(this).apply {
+        val importRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val importFile = actionButton("Import file / cloud", Color.rgb(40, 61, 83))
-        configRow.addView(importFile, rowButtonParams())
+        importRow.addView(importFile, rowButtonParams())
         importFile.setOnClickListener { chooseConfigFile() }
-        val exportFile = actionButton("Export encrypted", accentColor, Color.rgb(6, 28, 30))
-        lockableViews += exportFile
-        configRow.addView(exportFile, rowButtonParams())
-        exportFile.setOnClickListener { beginConfigExport() }
-        root.addView(configRow, buttonParams())
-
         val importUrl = actionButton("Import cloud config", Color.rgb(40, 61, 83))
-        root.addView(importUrl, buttonParams())
+        importRow.addView(importUrl, rowButtonParams())
         importUrl.setOnClickListener { promptConfigUrl() }
+        root.addView(importRow, buttonParams())
+
+        val exportRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val exportFile = actionButton("Export file", accentColor, Color.rgb(6, 28, 30))
+        lockableViews += exportFile
+        exportRow.addView(exportFile, rowButtonParams())
+        exportFile.setOnClickListener { beginConfigExport(cloud = false) }
+        val exportCloud = actionButton("Export cloud link", accentColor, Color.rgb(6, 28, 30))
+        lockableViews += exportCloud
+        exportRow.addView(exportCloud, rowButtonParams())
+        exportCloud.setOnClickListener { beginConfigExport(cloud = true) }
+        root.addView(exportRow, buttonParams())
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val save = actionButton("Save account", Color.rgb(40, 61, 83))
+        val save = actionButton("Save profile", Color.rgb(40, 61, 83))
         lockableViews += save
         controls.addView(save, rowButtonParams())
         save.setOnClickListener {
@@ -200,6 +214,8 @@ class MainActivity : Activity() {
             val error = account.validate()
             if (error != null) { showError(error); return@setOnClickListener }
             AccountStore(this).save(account)
+            syncLockedProfileUi()
+            renderProfiles()
             Toast.makeText(this, "Account saved", Toast.LENGTH_SHORT).show()
         }
 
@@ -226,6 +242,7 @@ class MainActivity : Activity() {
                 val error = entered.validate()
                 if (error != null) { showError(error); return@setOnClickListener }
                 store.save(entered)
+                renderProfiles()
                 entered
             }
             val prepare = VpnService.prepare(this)
@@ -239,23 +256,19 @@ class MainActivity : Activity() {
             startService(Intent(this, VpnTunnelService::class.java).setAction(VpnTunnelService.ACTION_STOP))
         }
 
-        val utilityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val battery = actionButton("Battery settings", Color.rgb(40, 61, 83))
-        utilityRow.addView(battery, rowButtonParams())
         battery.setOnClickListener {
             try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             catch (ignored: Exception) { Toast.makeText(this, "Open battery settings manually", Toast.LENGTH_LONG).show() }
         }
 
-        val logButton = actionButton("Full log", Color.rgb(40, 61, 83))
-        utilityRow.addView(logButton, rowButtonParams())
-        logButton.setOnClickListener { showLog() }
-        root.addView(utilityRow, buttonParams())
+        root.addView(battery, buttonParams())
 
         try {
             val store = AccountStore(this)
             if (!store.isLocked()) store.load()?.let(::fill)
             syncLockedProfileUi()
+            renderProfiles()
         } catch (e: Exception) {
             showError("Could not load saved profile: ${e.message ?: "storage error"}")
         }
@@ -263,12 +276,39 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001)
         }
+        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         ui.post(refresh)
+        syncLockedProfileUi()
+        renderProfiles()
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> getSharedUri(intent)
+            else -> null
+        }
+        if (uri != null) {
+            readConfigFile(uri)
+        } else if (intent?.action == Intent.ACTION_SEND) {
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::handleConfigText)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getSharedUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
 
     override fun onPause() {
         ui.removeCallbacks(refresh)
@@ -284,6 +324,83 @@ class MainActivity : Activity() {
         protocolSpinner.setSelection(protocols.indexOf(a.protocol).coerceAtLeast(0))
         pathSpinner.setSelection(paths.indexOf(a.path).coerceAtLeast(0))
         dnsModeSpinner.setSelection(dnsModes.indexOf(a.dnsMode).coerceAtLeast(0))
+    }
+
+    private fun clearEditor() {
+        fill(VpnAccount(name = "", domain = "", pubkey = "", id = ""))
+    }
+
+    private fun renderProfiles() {
+        if (!::profilesContainer.isInitialized) return
+        val store = AccountStore(this)
+        val selectedId = store.selectedProfile()?.id
+        profilesContainer.removeAllViews()
+        val profiles = store.profiles()
+        if (profiles.isEmpty()) {
+            profilesContainer.addView(label("No saved profiles yet.", 14f, Color.rgb(169, 184, 203)))
+            return
+        }
+        profiles.forEach { profile ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = shape(
+                    if (profile.id == selectedId) Color.rgb(36, 61, 80) else Color.rgb(10, 21, 36),
+                    dp(14),
+                    if (profile.id == selectedId) accentColor else Color.rgb(47, 68, 91)
+                )
+                setPadding(dp(14), dp(10), dp(8), dp(10))
+            }
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            details.addView(label(profile.name, 16f, Color.WHITE))
+            val detail = when {
+                profile.locked && profile.expiresAtMillis != AccountStore.NO_EXPIRY ->
+                    "Locked · expires ${DateFormat.getDateInstance().format(Date(profile.expiresAtMillis))}"
+                profile.locked -> "Locked"
+                else -> "Saved profile"
+            }
+            details.addView(label(detail, 12f, Color.rgb(155, 174, 196)).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+            row.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val remove = actionButton("×", Color.rgb(63, 39, 51)).apply {
+                minWidth = dp(42)
+                minHeight = dp(42)
+                textSize = 20f
+            }
+            row.addView(remove)
+            row.setOnClickListener { selectProfile(profile) }
+            remove.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Remove profile?")
+                    .setMessage("Remove “${profile.name}” from this device?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove") { _, _ ->
+                        store.delete(profile.id)
+                        if (selectedId == profile.id) {
+                            clearEditor()
+                            syncLockedProfileUi()
+                        }
+                        renderProfiles()
+                    }
+                    .show()
+            }
+            profilesContainer.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    private fun selectProfile(profile: SavedProfile) {
+        try {
+            val store = AccountStore(this)
+            store.select(profile.id)
+            if (profile.locked) clearEditor() else store.load()?.let(::fill)
+            syncLockedProfileUi()
+            renderProfiles()
+        } catch (e: Exception) {
+            showConfigMessage("Could not select profile: ${e.message ?: "storage error"}")
+        }
     }
 
     private fun importFromClipboard() {
@@ -308,29 +425,46 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun beginConfigExport() {
-        if (AccountStore(this).isLocked()) {
-            showConfigMessage("Locked profiles cannot be re-exported.")
-            return
-        }
-        val account = readAccount()
+    private fun beginConfigExport(cloud: Boolean) {
+        val store = AccountStore(this)
+        val account = if (store.isLocked()) {
+            try {
+                store.load() ?: run {
+                    showConfigMessage("The selected profile is unavailable.")
+                    return
+                }
+            } catch (e: Exception) {
+                showConfigMessage("Could not load profile: ${e.message ?: "storage error"}")
+                return
+            }
+        } else readAccount()
         val error = account.validate()
         if (error != null) {
             showError(error)
             return
         }
+        if (!store.isLocked()) {
+            store.save(account)
+            syncLockedProfileUi()
+            renderProfiles()
+        }
         val name = account.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trim('.', '_').take(48).ifBlank { "akimidy-config" }
-        promptExportPassword(name)
+            .trim('.', '_').take(48).ifBlank { "akimidy-tunnel" }
+        promptExportOptions(name, cloud, account)
     }
 
-    private fun promptExportPassword(fileName: String) {
+    private fun promptExportOptions(fileName: String, cloud: Boolean, account: VpnAccount) {
         val outputName = editText(fileName).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             setSingleLine()
         }
         val lockConfig = CheckBox(this).apply {
             text = "Lock configuration after import"
+            isChecked = true
+            setTextColor(Color.rgb(17, 31, 49))
+        }
+        val protectWithPassword = CheckBox(this).apply {
+            text = "Require a password to import"
             isChecked = true
             setTextColor(Color.rgb(17, 31, 49))
         }
@@ -363,48 +497,63 @@ class MainActivity : Activity() {
         expiryButton.setOnClickListener { showExpiryPicker(expiryButton) }
         val password = passwordField("At least 8 characters")
         val confirmation = passwordField("Re-enter password")
+        val token = passwordField("GitHub token with gist permission").apply {
+            visibility = if (cloud) View.VISIBLE else View.GONE
+        }
+        val cloudNotice = label(
+            "Creates an unlisted GitHub Gist. Anyone with its link can download the file; protect it with a password before sharing.",
+            13f, Color.rgb(80, 95, 110)
+        ).apply {
+            visibility = if (cloud) View.VISIBLE else View.GONE
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        password.visibility = View.VISIBLE
+        confirmation.visibility = View.VISIBLE
+        protectWithPassword.setOnCheckedChangeListener { _, checked ->
+            password.visibility = if (checked) View.VISIBLE else View.GONE
+            confirmation.visibility = if (checked) View.VISIBLE else View.GONE
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(label("File name", 13f, Color.rgb(80, 95, 110)))
             addView(outputName)
             addView(lockConfig)
+            addView(protectWithPassword)
             addView(setExpiry)
             addView(expiryButton)
-            addView(label("The recipient enters the password once. A locked profile hides its settings and can connect until it expires.",
-                13f, Color.rgb(80, 95, 110)).apply { setPadding(0, dp(4), 0, dp(8)) })
+            addView(label(
+                "Locked profiles hide configuration settings. Expiry blocks future connections.",
+                13f, Color.rgb(80, 95, 110)
+            ).apply { setPadding(0, dp(4), 0, dp(8)) })
             addView(password)
             addView(confirmation)
-            addView(label("This file is encrypted. Share its password separately.",
-                13f, Color.rgb(80, 95, 110)).apply {
-                setPadding(0, dp(8), 0, 0)
-            })
+            addView(cloudNotice)
+            addView(token)
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Protect configuration file")
+            .setTitle(if (cloud) "Export cloud config" else "Export profile")
             .setView(content)
-            .setPositiveButton("Choose file", null)
+            .setPositiveButton(if (cloud) "Upload" else "Save file", null)
             .setNegativeButton("Cancel", null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val entered = password.text.toString()
-                if (entered.length < 8) {
+                if (protectWithPassword.isChecked && entered.length < 8) {
                     password.error = "Use at least 8 characters"
                     return@setOnClickListener
                 }
-                if (entered != confirmation.text.toString()) {
+                if (protectWithPassword.isChecked && entered != confirmation.text.toString()) {
                     confirmation.error = "Passwords do not match"
                     return@setOnClickListener
                 }
-                val key = entered.toCharArray()
+                if (cloud && token.text.isNullOrBlank()) {
+                    token.error = "Enter a GitHub token with gist permission"
+                    return@setOnClickListener
+                }
+                val key = if (protectWithPassword.isChecked) entered.toCharArray() else null
                 try {
-                    val account = readAccount()
-                    val checkedError = account.validate()
-                    if (checkedError != null) {
-                        showError(checkedError)
-                        return@setOnClickListener
-                    }
                     val expiry = if (setExpiry.isChecked) selectedExpiryMillis else AccountStore.NO_EXPIRY
                     if (setExpiry.isChecked &&
                         (expiry == AccountStore.NO_EXPIRY || expiry <= System.currentTimeMillis())) {
@@ -412,29 +561,109 @@ class MainActivity : Activity() {
                         return@setOnClickListener
                     }
                     val payload = JSONObject()
-                        .put("payloadVersion", LOCKED_PAYLOAD_VERSION)
+                        .put("format", PROFILE_FILE_FORMAT)
+                        .put("version", LOCKED_PAYLOAD_VERSION)
                         .put("locked", lockConfig.isChecked)
                         .put("expiresAt", if (lockConfig.isChecked) expiry else AccountStore.NO_EXPIRY)
                         .put("account", account.toJson())
-                    val encrypted = ConfigFileCodec.encrypt(payload.toString(), key)
-                    pendingExport = encrypted
-                    startActivityForResult(
-                        Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/octet-stream")
-                            .putExtra(Intent.EXTRA_TITLE, safeExportFileName(outputName.text.toString())),
-                        REQUEST_EXPORT_FILE
-                    )
-                    dialog.dismiss()
+                    val bytes = if (key != null) ConfigFileCodec.encrypt(payload.toString(), key)
+                        else payload.toString().toByteArray(Charsets.UTF_8)
+                    val safeName = safeExportFileName(outputName.text.toString())
+                    if (cloud) {
+                        dialog.dismiss()
+                        status.text = "Uploading profile…"
+                        val gistToken = token.text.toString().trim()
+                        io.execute {
+                            try {
+                                val link = uploadGist(bytes, safeName, gistToken)
+                                ui.post { showCloudLink(link) }
+                            } catch (e: Exception) {
+                                ui.post { showConfigMessage("Cloud export failed: ${e.message ?: "unknown error"}") }
+                            } finally {
+                                bytes.fill(0)
+                            }
+                        }
+                    } else {
+                        pendingExport = bytes
+                        startActivityForResult(
+                            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType(PROFILE_MIME_TYPE)
+                                .putExtra(Intent.EXTRA_TITLE, safeName),
+                            REQUEST_EXPORT_FILE
+                        )
+                        dialog.dismiss()
+                    }
                 } catch (e: Exception) {
                     pendingExport?.fill(0)
                     pendingExport = null
-                    showConfigMessage("Could not encrypt configuration: ${e.message ?: "unknown error"}")
+                    showConfigMessage("Could not prepare configuration: ${e.message ?: "unknown error"}")
                 } finally {
-                    key.fill('\u0000')
+                    key?.fill('\u0000')
                 }
             }
         }
+        dialog.show()
+    }
+
+    private fun uploadGist(contents: ByteArray, fileName: String, token: String): String {
+        val connection = URL(GIST_API_URL).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = NETWORK_TIMEOUT_MS
+        connection.readTimeout = NETWORK_TIMEOUT_MS
+        connection.doOutput = true
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        try {
+            val payload = JSONObject()
+                .put("description", "Akimidy tunnel profile")
+                .put("public", false)
+                .put("files", JSONObject().put(
+                    fileName,
+                    JSONObject().put("content", contents.toString(Charsets.UTF_8))
+                ))
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val response = connection.responseCode
+            val responseBody = (if (response in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { readBounded(it, MAX_CONFIG_BYTES * 2).toString(Charsets.UTF_8) }
+                ?: ""
+            require(response in 200..299) {
+                val message = runCatching { JSONObject(responseBody).optString("message") }.getOrNull()
+                "GitHub returned HTTP $response${message?.takeIf(String::isNotBlank)?.let { ": $it" } ?: ""}."
+            }
+            val file = JSONObject(responseBody).optJSONObject("files")?.optJSONObject(fileName)
+                ?: error("GitHub created the Gist but did not return its file link.")
+            return file.optString("raw_url").takeIf(String::isNotBlank)
+                ?: error("GitHub did not return a download link.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun showCloudLink(link: String) {
+        val linkField = editText(link).apply { setText(link); setTextIsSelectable(true) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Cloud config is ready")
+            .setMessage("Copy or share this link. Import it from “Import cloud config”.")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), 0, dp(20), 0)
+                addView(linkField)
+            })
+            .setPositiveButton("Copy link") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Akimidy tunnel profile", link))
+                Toast.makeText(this, "Cloud link copied", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Share") { _, _ ->
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link),
+                    "Share cloud config"
+                ))
+            }
+            .setNegativeButton("Close", null)
+            .create()
         dialog.show()
     }
 
@@ -537,6 +766,20 @@ class MainActivity : Activity() {
     }
 
     private fun downloadHttpsConfig(startUrl: String): String {
+        val suppliedUrl = URL(startUrl)
+        if (suppliedUrl.host.equals("gist.github.com", ignoreCase = true)) {
+            val gistId = suppliedUrl.path.trim('/').split('/').lastOrNull()
+                ?.takeIf { it.matches(Regex("[0-9a-fA-F]+")) }
+                ?: error("That GitHub Gist link is not valid.")
+            val gistJson = downloadHttpsConfig("$GIST_API_URL/$gistId")
+            val files = JSONObject(gistJson).optJSONObject("files")
+                ?: error("The GitHub Gist contains no files.")
+            val file = files.keys().asSequence().mapNotNull(files::optJSONObject).firstOrNull()
+                ?: error("The GitHub Gist contains no downloadable file.")
+            val rawUrl = file.optString("raw_url").takeIf(String::isNotBlank)
+                ?: error("GitHub did not provide a file download link.")
+            return downloadHttpsConfig(rawUrl)
+        }
         var current = URL(startUrl)
         repeat(MAX_REDIRECTS + 1) { redirect ->
             require(current.protocol.equals("https", ignoreCase = true)) {
@@ -598,20 +841,32 @@ class MainActivity : Activity() {
         try {
             val source = text.trim()
             val envelope = runCatching { JSONObject(source) }.getOrNull()
-            val isPayload = envelope?.has("payloadVersion") == true
+            val isPayload = envelope?.has("format") == true &&
+                envelope.optString("format") == PROFILE_FILE_FORMAT
+            val isLegacyPayload = envelope?.has("payloadVersion") == true
+            require(envelope?.has("format") != true || isPayload) {
+                "Unsupported configuration file format."
+            }
             val locked = if (isPayload) {
+                require(envelope!!.optInt("version", -1) == LOCKED_PAYLOAD_VERSION) {
+                    "Unsupported protected configuration version."
+                }
+                envelope.optBoolean("locked", false)
+            } else if (isLegacyPayload) {
                 require(envelope!!.optInt("payloadVersion", -1) == LOCKED_PAYLOAD_VERSION) {
                     "Unsupported protected configuration version."
                 }
                 envelope.optBoolean("locked", false)
             } else false
-            val expiry = if (isPayload && locked) envelope!!.optLong("expiresAt", AccountStore.NO_EXPIRY)
+            val expiry = if ((isPayload || isLegacyPayload) && locked) {
+                envelope!!.optLong("expiresAt", AccountStore.NO_EXPIRY)
+            }
                 else AccountStore.NO_EXPIRY
             require(expiry >= AccountStore.NO_EXPIRY) { "Invalid configuration expiry date." }
             if (locked && expiry != AccountStore.NO_EXPIRY && expiry <= System.currentTimeMillis()) {
                 error("This locked configuration has expired.")
             }
-            val accountJson = if (isPayload) {
+            val accountJson = if (isPayload || isLegacyPayload) {
                 envelope!!.optJSONObject("account")?.toString()
                     ?: error("Configuration file does not contain an account.")
             } else source
@@ -621,18 +876,22 @@ class MainActivity : Activity() {
                 showConfigMessage(error)
             } else if (locked) {
                 AccountStore(this).saveLocked(account, expiry)
+                clearEditor()
                 syncLockedProfileUi()
+                renderProfiles()
                 status.text = "Locked profile imported. Settings are hidden."
                 VpnStatus.log("Locked profile imported")
                 Toast.makeText(this, "Locked profile imported.", Toast.LENGTH_LONG).show()
             } else {
-                AccountStore(this).save(account)
+                AccountStore(this).add(account)
                 fill(account)
                 syncLockedProfileUi()
+                renderProfiles()
                 status.text = "Configuration imported. Connect when ready."
                 VpnStatus.log("Configuration imported")
                 Toast.makeText(this, "Configuration imported.", Toast.LENGTH_LONG).show()
             }
+
         } catch (e: Exception) {
             showConfigMessage("Invalid configuration file: ${e.message ?: "could not read account settings"}")
         }
@@ -685,36 +944,6 @@ class MainActivity : Activity() {
         setHintTextColor(Color.rgb(105, 117, 130))
         setPadding(dp(12), dp(10), dp(12), dp(10))
         background = shape(Color.WHITE, dp(12), Color.rgb(150, 164, 178))
-    }
-
-    private fun showLog() {
-        val view = TextView(this).apply {
-            text = VpnStatus.logText().ifBlank { "No log yet." }
-            textSize = 11f
-            setTextColor(Color.rgb(17, 31, 49))
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setTextIsSelectable(true)
-        }
-        val box = ScrollView(this).apply { addView(view) }
-        val logRefresh = object : Runnable {
-            override fun run() {
-                view.text = VpnStatus.logText().ifBlank { "No log yet." }
-                ui.postDelayed(this, 1000)
-            }
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Log")
-            .setView(box)
-            .setPositiveButton("Copy") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("log", VpnStatus.logText()))
-                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .create()
-        dialog.setOnDismissListener { ui.removeCallbacks(logRefresh) }
-        dialog.show()
-        ui.post(logRefresh)
     }
 
     private fun showError(message: String) {
@@ -803,8 +1032,8 @@ class MainActivity : Activity() {
                 contentResolver.openOutputStream(uri, "wt")?.use { it.write(contents) }
                     ?: error("Could not open the selected save location.")
                 ui.post {
-                    status.text = "Encrypted configuration saved."
-                    Toast.makeText(this, "Encrypted file saved", Toast.LENGTH_SHORT).show()
+                    status.text = "Profile file saved."
+                    Toast.makeText(this, "Profile file saved", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 ui.post { showError("Could not save configuration: ${e.message ?: "unknown error"}") }
@@ -946,6 +1175,9 @@ class MainActivity : Activity() {
     companion object {
         private const val STATE_PENDING_EXPORT = "pending_encrypted_export"
         private const val LOCKED_PAYLOAD_VERSION = 1
+        private const val PROFILE_FILE_FORMAT = "akimidy-tunnel-profile"
+        private const val PROFILE_MIME_TYPE = "application/vnd.akimidy.tunnel-profile"
+        private const val GIST_API_URL = "https://api.github.com/gists"
         private const val DEFAULT_EXPIRY_DAYS = 30
         private const val REQUEST_IMPORT_FILE = 3001
         private const val REQUEST_EXPORT_FILE = 3002

@@ -83,7 +83,7 @@ class VpnTunnelService : VpnService() {
             account.validate()?.let { error(it) }
 
             val builder = Builder()
-                .setSession("Akimidy DNS VPN")
+                .setSession("Akimidy tunnel")
                 .setMtu(MTU)
                 .addAddress("10.77.0.2", 32)
                 .addRoute("0.0.0.0", 0)
@@ -104,8 +104,8 @@ class VpnTunnelService : VpnService() {
                 acquire(12 * 60 * 60 * 1000L)
             }
 
-            val sup = TunnelSupervisor(applicationContext, account, iface.fd, MTU) { state, resolver ->
-                updateNotification(if (resolver.isBlank()) state else "$state via $resolver")
+            val sup = TunnelSupervisor(applicationContext, account, iface.fd, MTU) { state, _ ->
+                updateNotification(state)
             }
             supervisor = sup
             sup.start()
@@ -182,7 +182,7 @@ class VpnTunnelService : VpnService() {
 
     private fun notification(status: String) = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.stat_sys_warning)
-        .setContentTitle("Akimidy DNS VPN")
+        .setContentTitle("Akimidy tunnel")
         .setContentText(status)
         .setOngoing(true)
         .setContentIntent(PendingIntent.getActivity(

@@ -1,4 +1,4 @@
-# Akimidy DNS VPN  (V2Ray over a DNSTT tunnel)
+# Akimidy tunnel (V2Ray over a DNSTT tunnel)
 
 The APK builds in GitHub Actions, but the tunnel still needs to be tested on a real phone and against a configured DNSTT/V2Ray server.
 
@@ -22,7 +22,8 @@ entered in the app.
 - Xray includes pinned DNS host mappings and sends its `1.1.1.1` UDP resolver through the proxy. The tunnel uses IPv4 DNS answers because the current TUN bridge is IPv4-focused.
 - The latest Xray requires flat VLESS/VMess/Trojan outbound settings. Older configs using `settings.vnext` or `settings.servers` fail to start.
 - Routine engine output is suppressed from the app log after the connection is healthy; warnings, errors, and tunnel health failures are still retained.
-- Exported `.akvpn` files are encrypted with AES-256-GCM and PBKDF2-HMAC-SHA256. Locking is enabled by default: the recipient enters the file password once, then sees a locked profile without editable configuration fields. You can optionally set an expiry date; expired profiles cannot connect, and an active locked-profile tunnel disconnects when it expires. Locked profile data is encrypted at rest with an Android Keystore key. This protects the normal app UI and stored data, but cannot prevent a determined user with a rooted or compromised device from extracting runtime secrets. The export dialog also allows unlocked exports. Use a unique password with at least 8 characters and share it separately. The import picker can open phone files and cloud-storage providers, and HTTPS config URLs are supported. Existing encrypted exports and plain account JSON remain importable.
+- The app stores multiple named profiles and displays them in a selectable list. Locked `.akvpn` profiles hide settings and can have an expiry; expired profiles cannot connect and active locked-profile tunnels disconnect at expiry. Locked profile data is encrypted at rest with an Android Keystore key. The export dialog independently lets you lock the profile and require a file password (AES-256-GCM / PBKDF2-HMAC-SHA256); a password must be at least 8 characters. Unlocked and password-free exports are also supported. Cloud export creates an unlisted GitHub Gist using a token supplied for that upload; anyone with the link can fetch it, so protect sensitive configs with a password. Gist links and raw HTTPS links are supported by cloud import. `.akvpn` files can be opened or shared into Akimidy tunnel on Android. Existing encrypted exports and plain account JSON remain importable.
+- The app status shows only the connection state; diagnostic logs remain internal and are no longer displayed on the main screen.
 - The launcher uses a custom DNS-shield icon.
 
 ## Build it without a computer (GitHub Actions)
@@ -51,6 +52,6 @@ Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so (all arm64-v8a) into app
 - Not yet verified end-to-end on a phone. The three native pieces (dnstt-client, Xray, tun2socks) are built by CI from upstream sources; a version change can break a build.
 - arm64 only (almost all modern phones). 32-bit phones need extra builds.
 - DoH/DoT work only with endpoints written as IP addresses or if the Android build resolves hostnames; the plain UDP resolver list is the tested path in design.
-- One account at a time, no QR import, no per-app routing list (only the app itself is excluded).
+- No QR import or per-app routing list (only the app itself is excluded).
 - IPv4-focused: IPv6 is dropped inside the tunnel on purpose.
 - Licences: Xray-core is MPL-2.0, hev-socks5-tunnel is MIT, dnstt is public domain as far as I know. Check each before you distribute the app.

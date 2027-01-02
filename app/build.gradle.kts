@@ -11,8 +11,8 @@ android {
         applicationId = "com.akimidy.dnsvpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         ndk { abiFilters.add("arm64-v8a") }
     }
     // The tunnel engines are executables shipped as lib*.so in jniLibs/arm64-v8a.
