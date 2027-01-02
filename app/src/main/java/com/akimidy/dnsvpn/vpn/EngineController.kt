@@ -14,7 +14,7 @@ class EngineMissingException(message: String) : IllegalStateException(message)
  *   libdnstt.so : the dnstt-client DNS tunnel (an executable renamed to lib*.so)
  *   libxray.so  : Xray-core
  * Android only lets an app execute files that are installed with it, which is why they live in
- * jniLibs/arm64-v8a and are launched from applicationInfo.nativeLibraryDir
+ * jniLibs for the device ABI and are launched from applicationInfo.nativeLibraryDir
  * (build.gradle.kts sets useLegacyPackaging = true so they are extracted there).
  */
 class EngineController(private val context: Context, private val logSink: (String) -> Unit) {
@@ -24,7 +24,7 @@ class EngineController(private val context: Context, private val logSink: (Strin
     private fun nativeBinary(name: String): File {
         val f = File(context.applicationInfo.nativeLibraryDir, name)
         if (!f.exists()) {
-            throw EngineMissingException("$name is not inside the app. Build it into app/src/main/jniLibs/arm64-v8a/ (see README).")
+            throw EngineMissingException("$name is not inside the app. Check that the APK includes native libraries for this device ABI.")
         }
         return f
     }

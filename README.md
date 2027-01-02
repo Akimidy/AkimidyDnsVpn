@@ -29,13 +29,13 @@ entered in the app.
 ## Build it without a computer (GitHub Actions)
 1. Create a GitHub repository and upload everything in this folder (keep the .github folder).
 2. Open the Actions tab -> "Build APK" -> Run workflow.
-3. When it finishes, download the artifact AkimidyDnsVpn-debug-apk and install the .apk.
-The workflow builds dnstt-client and Xray-core from source for Android arm64, builds the tun2socks library,
+3. When it finishes, download the artifact AkimidyTunnel-debug-apk-arm and install the .apk.
+The workflow builds dnstt-client and Xray-core from source for 64-bit and 32-bit ARM, builds both tun2socks libraries,
 generates the JNI binding from the library it just built, then builds the APK.
 If a step fails, open it, copy the error, and send it to me or to the assistant you are using.
 
 ## Build locally
-Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so (all arm64-v8a) into app/src/main/jniLibs/arm64-v8a/, run tools/gen_tproxy_binding.py against the library source, then build with Android Studio.
+Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so into both `app/src/main/jniLibs/arm64-v8a/` and `app/src/main/jniLibs/armeabi-v7a/`, each compiled for its directory's ABI. Run `tools/gen_tproxy_binding.py` against the library source, then build with Android Studio.
 
 ## Account format (paste it with the "Paste account JSON" button)
 {"name":"My account","domain":"ns1.example.com","pubkey":"HEX FROM /etc/dnstt/server.pub","serverAddress":"127.0.0.1","serverPort":80,"resolvers":["8.8.8.8:53","1.1.1.1:53"],
@@ -50,7 +50,7 @@ Put libdnstt.so, libxray.so and libhev-socks5-tunnel.so (all arm64-v8a) into app
 
 ## Known limits / not done yet
 - Not yet verified end-to-end on a phone. The three native pieces (dnstt-client, Xray, tun2socks) are built by CI from upstream sources; a version change can break a build.
-- arm64 only (almost all modern phones). 32-bit phones need extra builds.
+- Supports 64-bit ARM (`arm64-v8a`) and 32-bit ARM (`armeabi-v7a`). x86/x86_64 devices are not included.
 - DoH/DoT work only with endpoints written as IP addresses or if the Android build resolves hostnames; the plain UDP resolver list is the tested path in design.
 - No QR import or per-app routing list (only the app itself is excluded).
 - IPv4-focused: IPv6 is dropped inside the tunnel on purpose.
